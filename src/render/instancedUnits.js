@@ -33,6 +33,8 @@ export function createInstancedBatch(type, { capacity = 2048, material = null, s
     const mesh = new THREE.InstancedMesh(geometry, material ?? o.material, capacity);
     mesh.count = 0;
     mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     parts.push(mesh);
     (part ? part.parts : bodyParts).push(mesh);
     group.add(mesh);

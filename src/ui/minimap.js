@@ -33,9 +33,9 @@ export function createMinimap(el, world, view) {
     for (let x = 0; x < n; x++) {
       const t = (heights[z * (n + 1) + x] - min) / (max - min || 1);
       const i = (z * n + x) * 4;
-      image.data[i] = 50 + t * 90;
-      image.data[i + 1] = 60 + t * 80;
-      image.data[i + 2] = 40 + t * 60;
+      image.data[i] = 66 + t * 120;
+      image.data[i + 1] = 74 + t * 104;
+      image.data[i + 2] = 48 + t * 112;
       image.data[i + 3] = 255;
     }
   }
@@ -51,7 +51,7 @@ export function createMinimap(el, world, view) {
   function drawFog() {
     if (!world.intel) return;
     const { vision } = world.intel;
-    for (let i = 0; i < vision.length; i++) fogImage.data[i * 4 + 3] = vision[i] ? 0 : 130;
+    for (let i = 0; i < vision.length; i++) fogImage.data[i * 4 + 3] = vision[i] ? 0 : 100;
     fogCtx.putImageData(fogImage, 0, 0);
     ctx.drawImage(fogCanvas, 0, 0, SIZE, SIZE);
   }

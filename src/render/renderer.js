@@ -10,6 +10,7 @@ import { createHealthBars } from './healthBars.js';
 import { createGhost, setGhostState, applySurfaceDetail } from './models.js';
 import { PLAYER_ID } from '../sim/constants.js';
 import { createNoBuildZones } from './noBuildZones.js';
+import { createLighting } from './lighting.js';
 import { createFogOfWar } from './fogOfWar.js';
 import { isVisibleAt, isDetected } from '../sim/intel.js';
 import { raycastTerrain, isInsideMap, getHeight } from '../sim/terrain.js';
@@ -41,19 +42,16 @@ export function createRenderer(canvas, world) {
   rig.target.z = map.core.z;
   rig.apply();
 
-  scene.add(new THREE.HemisphereLight(0xdde8ff, 0x3a3428, 0.9));
-  // Låg sol från nordväst ger tydlig skuggning av kullarna.
-  const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
-  sun.position.set(-100, 60, -40);
-  scene.add(sun);
+  const lighting = createLighting(scene, renderer);
 
-  const terrainMesh = createTerrainMesh(terrain, renderer, { seed: map.seed });
-  scene.add(terrainMesh);
-  const fog = createFogOfWar(terrainMesh, terrain.size);
-  scene.add(fog.mesh);
-  scene.add(createTerrainProps(map, terrain));
+  const ground = createTerrainMesh(terrain, renderer, { seed: map.seed, look: map.look, wrecks: map.wrecks, core: map.core });
+  scene.add(ground.group);
+  const props = createTerrainProps(map, terrain);
+  scene.add(props);
   const markers = createMapMarkers(map, terrain);
   scene.add(markers.meshes, markers.icons);
+  const fog = createFogOfWar(terrain.size);
+  for (const material of [...ground.materials, ...props.children.map((m) => m.material), ...markers.materials]) fog.apply(material);
   const entities = createEntityView(terrain);
   scene.add(entities.meshes, entities.icons, entities.overlay);
   const pathDebug = createPathDebug(terrain);
@@ -193,6 +191,9 @@ export function createRenderer(canvas, world) {
       fog.update(world);
       pathDebug.update(world);
       markers.setStrategic(strategic);
+      // Skuggor bara när modellerna syns; i den strategiska vyn är de för små.
+      lighting.sun.castShadow = !strategic;
+      if (!strategic) lighting.follow(rig.target, Math.min(rig.distance * 1.15 + 6, 130));
       const fade = THREE.MathUtils.clamp((rig.distance - ICON_FADE_DISTANCE) / (STRATEGIC_DISTANCE - ICON_FADE_DISTANCE), 0, 1);
       entities.setStrategic(strategic, fade);
       // Händelser (skott, träffar, explosioner) blir effekter och töms sedan.

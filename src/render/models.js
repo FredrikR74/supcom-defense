@@ -6,26 +6,64 @@ import { createPanelTextures, boxProjectUVs } from './surfaceDetail.js';
 export const PLAYER_COLOR = 0x3b82f6;
 export const ENEMY_COLOR = 0xb91c1c;
 
+/** Standardmaterial för modellerna; hörnfärgerna är bakad skuggning (se bakeShading). */
+const surface = (options) => new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true, ...options });
+/** Glödande material: mörk grund, så att färgen inte fräts ut till vitt i solen. */
+const glowing = (color, emissive, emissiveIntensity) => surface({ color, emissive, emissiveIntensity, roughness: 0.35 });
+
 const MATERIALS = {
-  concrete: new THREE.MeshStandardMaterial({ color: 0x8b8f94, roughness: 0.9, flatShading: true }),
-  glow: new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x38bdf8, emissiveIntensity: 1.2 }),
-  massGlow: new THREE.MeshStandardMaterial({ color: 0xbef264, emissive: 0x84cc16, emissiveIntensity: 1 }),
-  energyGlow: new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xeab308, emissiveIntensity: 1.2 }),
-  enemyGlow: new THREE.MeshStandardMaterial({ color: 0xfca5a5, emissive: 0xef4444, emissiveIntensity: 1.4 }),
+  concrete: surface({ color: 0xa09f98, roughness: 0.9 }),
+  glow: glowing(0x0e4a66, 0x2fb8f5, 1.15),
+  massGlow: glowing(0x2c4a08, 0x8ad61a, 1),
+  energyGlow: glowing(0x6b4500, 0xffb21a, 1.05),
+  enemyGlow: glowing(0x5c0a06, 0xff3320, 1.25),
+  /** Varningsljus och visir (commandern och byggmaskiner). */
+  amberGlow: glowing(0x6b3200, 0xff8a14, 1.25),
   /** UEF-pansar: ljusgrått och facetterat (flatShading ger skarpa kanter). */
-  armor: new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.55, roughness: 0.45, flatShading: true }),
-  armorDark: new THREE.MeshStandardMaterial({ color: 0x3f4650, metalness: 0.5, roughness: 0.65, flatShading: true }),
-  tread: new THREE.MeshStandardMaterial({ color: 0x24282e, metalness: 0.3, roughness: 0.9, flatShading: true }),
-  teamPanel: new THREE.MeshStandardMaterial({
-    color: PLAYER_COLOR, metalness: 0.45, roughness: 0.4, emissive: 0x1d4ed8, emissiveIntensity: 0.3, flatShading: true,
-  }),
-  /** Cybran: mörkt, nästan svart metall med röda lagfärgsfält. */
-  cybran: new THREE.MeshStandardMaterial({ color: 0x353a38, metalness: 0.65, roughness: 0.5, flatShading: true }),
-  cybranDark: new THREE.MeshStandardMaterial({ color: 0x1f2321, metalness: 0.5, roughness: 0.6, flatShading: true }),
-  enemyPanel: new THREE.MeshStandardMaterial({
-    color: ENEMY_COLOR, metalness: 0.4, roughness: 0.45, emissive: 0x7f1d1d, emissiveIntensity: 0.4, flatShading: true,
-  }),
+  armor: surface({ color: 0xb4bbc3, metalness: 0.45, roughness: 0.48 }),
+  armorDark: surface({ color: 0x474f5a, metalness: 0.5, roughness: 0.6 }),
+  tread: surface({ color: 0x2b2e33, metalness: 0.25, roughness: 0.9 }),
+  /** Commanderns varmvita keramiska pansar. */
+  ceramic: surface({ color: 0xcdc6b6, metalness: 0.15, roughness: 0.5 }),
+  /** Gul varningsfärg på byggmaskiner och ramper. */
+  hazard: surface({ color: 0xe0a021, metalness: 0.25, roughness: 0.55 }),
+  teamPanel: surface({ color: 0x2f6fe8, metalness: 0.35, roughness: 0.4, emissive: 0x1d4ed8, emissiveIntensity: 0.14 }),
+  /** Cybran: mörk metall med röda lagfärgsfält. */
+  cybran: surface({ color: 0x565b5c, metalness: 0.6, roughness: 0.42 }),
+  cybranDark: surface({ color: 0x2e3234, metalness: 0.55, roughness: 0.5 }),
+  enemyPanel: surface({ color: 0xc8201c, metalness: 0.35, roughness: 0.42, emissive: 0x7f1d1d, emissiveIntensity: 0.25 }),
 };
+
+/** Så högt upp från modelldelens botten som den bakade markskuggan når. */
+const SHADE_HEIGHT = 0.55;
+
+/**
+ * Bakar in enkel skuggning som hörnfärger: mörkare mot marken och på ytor som
+ * vetter nedåt, och ljusare på smala fasningar, så att kanterna ser slitna ut.
+ */
+function bakeShading(geometry, bottom) {
+  const pos = geometry.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const corner = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 3) {
+    corner.forEach((v, k) => v.fromBufferAttribute(pos, i + k));
+    normal.crossVectors(ab.subVectors(corner[1], corner[0]), ac.subVectors(corner[2], corner[0]));
+    const doubleArea = normal.length();
+    const longest = Math.max(ab.length(), ac.length(), corner[1].distanceTo(corner[2])) || 1;
+    normal.divideScalar(doubleArea || 1);
+    const slanted = Math.max(Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z)) < 0.9;
+    const edge = slanted && doubleArea / longest < 0.06 ? 1.28 : 1;
+    const facing = normal.y < -0.3 ? 0.55 : 0.9 + 0.1 * Math.max(0, normal.y);
+    corner.forEach((v, k) => {
+      const lift = THREE.MathUtils.smoothstep(v.y - bottom, 0, SHADE_HEIGHT);
+      colors.fill(facing * edge * (0.62 + 0.38 * lift), (i + k) * 3, (i + k) * 3 + 3);
+    });
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
 
 /**
  * Prisma: en sidoprofil i (z, y) som dras ut längs x med bredden `width`,
@@ -65,6 +103,7 @@ function mergeByMaterial(parts) {
   holder.add(...parts);
   holder.updateMatrixWorld(true);
   const byMaterial = new Map();
+  const bottom = new THREE.Box3().setFromObject(holder).min.y;
   holder.traverse((o) => {
     if (!o.isMesh) return;
     let g = o.geometry.clone().applyMatrix4(o.matrixWorld);
@@ -74,6 +113,7 @@ function mergeByMaterial(parts) {
     }
     g.clearGroups();
     boxProjectUVs(g);
+    bakeShading(g, bottom);
     if (!byMaterial.has(o.material)) byMaterial.set(o.material, []);
     byMaterial.get(o.material).push(g);
   });
@@ -129,6 +169,104 @@ function strut(a, b, t, material, round = false) {
   return m;
 }
 
+/** Skiva eller nav: en cylinder längs x-axeln (`axis` 'x') eller z-axeln ('z'). */
+function disc(r, w, material, x, y, z, axis = 'x', segments = 12) {
+  const m = cylinder(r, w, material, x, y, z, segments);
+  if (axis === 'x') m.rotation.z = Math.PI / 2;
+  else m.rotation.x = Math.PI / 2;
+  return m;
+}
+
+/** Skålformad parabol med tjocklek och en fast riktning (`tilt` radianer kring x). */
+function dish(r, material, x, y, z, tilt) {
+  const depth = r * 0.38;
+  const t = r * 0.07;
+  const outline = [[0, 0], [r * 0.45, depth * 0.22], [r * 0.8, depth * 0.66], [r, depth], [r, depth + t],
+    [r * 0.78, depth * 0.66 + t], [r * 0.42, depth * 0.22 + t], [0, t]];
+  const m = new THREE.Mesh(new THREE.LatheGeometry(outline.map(([a, b]) => new THREE.Vector2(a, b)), 18), material);
+  m.position.set(x, y, z);
+  m.rotation.x = tilt;
+  return m;
+}
+
+/**
+ * Bandpaket på ena sidan: ett smalt band med tvärgående länkar runt om, och
+ * bärhjul med nav på utsidan. `x` är bandets mitt, `half` halva längden.
+ */
+function track({ x, half, h, w, wheels = 5, belt = MATERIALS.tread, wheel = MATERIALS.armorDark, hub = MATERIALS.armor }) {
+  const side = Math.sign(x);
+  const c = h * 0.45;
+  const outline = [[-half, c], [-half + c, 0.02], [half - c, 0.02], [half, c], [half - c * 0.6, h], [-half + c * 0.6, h]];
+  const parts = [prism(outline, w * 0.86, belt, x, 0.015)];
+  // Länkarna följer bandets kontur.
+  outline.forEach(([z0, y0], i) => {
+    const [z1, y1] = outline[(i + 1) % outline.length];
+    const length = Math.hypot(z1 - z0, y1 - y0);
+    const count = Math.max(1, Math.round(length / 0.13));
+    for (let k = 0; k < count; k++) {
+      const t = (k + 0.5) / count;
+      const link = box(w, 0.04, 0.065, belt, x, y0 + (y1 - y0) * t, z0 + (z1 - z0) * t);
+      link.rotation.x = -Math.atan2(y1 - y0, z1 - z0);
+      parts.push(link);
+    }
+  });
+  const r = h * 0.4;
+  for (let i = 0; i < wheels; i++) {
+    const z = wheels === 1 ? 0 : -half + c + ((half - c) * 2 * i) / (wheels - 1);
+    parts.push(disc(r, 0.04, wheel, x + side * w * 0.47, h * 0.5, z, 'x', 10));
+    parts.push(disc(r * 0.42, 0.05, hub, x + side * w * 0.5, h * 0.5, z, 'x', 6));
+  }
+  return parts;
+}
+
+/** Hjul med däck, fälg och nav, sett från sidan `side`. */
+function roadWheel(r, w, x, y, z) {
+  const side = Math.sign(x);
+  const { tread, armorDark, armor } = MATERIALS;
+  return [
+    disc(r, w, tread, x, y, z, 'x', 14),
+    disc(r * 0.62, w + 0.012, armorDark, x, y, z, 'x', 10),
+    disc(r * 0.26, w + 0.035, armor, x + side * 0.004, y, z, 'x', 6),
+  ];
+}
+
+/** Rör från `a` till `b` med en grövre hylsa vid roten och en mynningsbroms. */
+function gunBarrel(a, b, t, { barrel = MATERIALS.armorDark, sleeve = MATERIALS.armor, glow = null } = {}) {
+  const at = (k) => a.map((v, i) => v + (b[i] - v) * k);
+  const parts = [
+    strut(a, b, t, barrel, true),
+    strut(at(0), at(0.38), t * 1.5, sleeve, true),
+    strut(at(0.42), at(0.47), t * 1.35, barrel, true),
+    strut(at(0.86), b, t * 1.55, barrel, true),
+    strut(at(0.9), at(0.94), t * 1.75, sleeve, true),
+  ];
+  if (glow) parts.push(strut(b, at(1.015), t * 0.95, glow, true));
+  return parts;
+}
+
+/**
+ * Detaljer på en fyrkantig grundplatta med sidan `size` och ovansidan `y`:
+ * lampor i hörnen, varningsränder framtill och luckor längs sidorna.
+ */
+function padDetails(size, y, light = MATERIALS.glow) {
+  const { armor, armorDark, hazard } = MATERIALS;
+  const e = size / 2;
+  const parts = [];
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      parts.push(
+        chamferBox(0.16, 0.07, 0.16, armor, sx * (e - 0.12), y + 0.02, sz * (e - 0.12), 0.02),
+        chamferBox(0.07, 0.05, 0.07, light, sx * (e - 0.12), y + 0.07, sz * (e - 0.12), 0.01),
+      );
+    }
+    parts.push(chamferBox(0.03, y * 0.5, size * 0.34, armorDark, sx * (e + 0.005), y * 0.5, 0, 0.01));
+  }
+  for (let i = -2; i <= 2; i++) {
+    parts.push(rotated(box(size * 0.035, 0.015, 0.13, hazard, i * size * 0.085, y + 0.006, e - 0.11), 0, 0.5));
+  }
+  return parts;
+}
+
 /**
  * Skalar en färdig modell (delarna överst i modellen) runt origo, t.ex. för en
  * större variant av en enhet. Rörliga delar behåller sina namn och leder.
@@ -148,7 +286,7 @@ function scaleParts(parts, s) {
  * svängas när enheten går (se poseLeg).
  */
 function insectLegs(hips, { hipY, reach, kneeY, t }) {
-  const { cybranDark, cybran, enemyGlow } = MATERIALS;
+  const { cybranDark, cybran, enemyPanel, enemyGlow } = MATERIALS;
   return hips.map(([x, z], i) => {
     const side = Math.sign(x);
     const spread = Math.sign(z) * 0.35;
@@ -158,9 +296,13 @@ function insectLegs(hips, { hipY, reach, kneeY, t }) {
     const knee = out(0.55, kneeY);
     const ankle = out(0.95, kneeY * 0.45);
     const foot = out(1.05, 0);
+    const along = (a, b, k) => a.map((v, n) => v + (b[n] - v) * k);
+    const shell = (a, b, k) => along(a, b, k).map((v, n) => (n === 1 ? v + t * 0.45 : v));
     const leg = namedGroup(`leg${i}`, [
       strut([0, 0, 0], coxa, t * 1.3, cybranDark),
       strut(coxa, knee, t * 1.15, cybran),
+      strut(shell(coxa, knee, 0.15), shell(coxa, knee, 0.8), t * 1.05, enemyPanel), // lårplåt
+      strut(knee, along(knee, ankle, 0.55), t * 1.25, cybranDark), // underbenets kåpa
       strut(knee, ankle, t * 0.85, cybran),
       strut(ankle, foot, t * 0.5, cybranDark),
       chamferBox(t * 1.6, t * 1.6, t * 1.6, cybranDark, ...knee, t * 0.4),
@@ -183,6 +325,54 @@ export function poseLeg(leg, phase, amp) {
   leg.rotation.y = Math.sin(p) * 0.4 * amp;
   leg.rotation.z = leg.userData.side * Math.max(0, Math.cos(p)) * 0.3 * amp;
 }
+
+/**
+ * Gångpose för en tvåbent modell. `parts` är modellens namngivna delar. Enkla
+ * ben ('legL', 'legR') svänger bara i höften. Commandern har också underben
+ * ('shinL') och fötter ('footL'), som följer lederna: knät böjs när foten lyfts,
+ * foten hålls plan och kroppen sjunker lite när benen är isär.
+ */
+export function poseBiped(parts, phase, amp) {
+  const reach = (part) => (part.userData.rest ??= part.position.clone());
+  let drop = Infinity;
+  for (const [key, offset] of [['L', 0], ['R', Math.PI]]) {
+    const thigh = parts[`leg${key}`];
+    if (!thigh) return;
+    const shin = parts[`shin${key}`];
+    const foot = parts[`foot${key}`];
+    const p = phase + offset;
+    const swing = Math.sin(p) * (shin ? 0.42 : 0.5) * amp;
+    thigh.rotation.x = swing;
+    if (!shin) continue;
+    // Foten är i luften medan benet förs framåt (vinkeln minskar).
+    const bend = Math.max(0, -Math.cos(p)) * 0.75 * amp;
+    const hip = reach(thigh);
+    shin.position.copy(reach(shin)).sub(hip).applyAxisAngle(X_AXIS, swing).add(hip);
+    shin.rotation.x = swing + bend;
+    foot.position.copy(reach(foot)).sub(reach(shin)).applyAxisAngle(X_AXIS, swing + bend).add(shin.position);
+    foot.rotation.x = swing * 0.2 + bend * 0.35;
+    // Den lägsta foten är den som bär och ska stå kvar på marken.
+    drop = Math.min(drop, foot.position.y - reach(foot).y);
+  }
+  const { torso } = parts;
+  if (!torso || !parts.shinL) return;
+  for (const name of ['legL', 'legR', 'shinL', 'shinR', 'footL', 'footR']) {
+    const part = parts[name];
+    part.position.y = (name.startsWith('leg') ? reach(part).y : part.position.y) - drop;
+  }
+  torso.position.y = reach(torso).y - drop;
+  torso.rotation.y = Math.sin(phase) * 0.07 * amp;
+  torso.rotation.z = Math.cos(phase) * 0.025 * amp;
+}
+
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+
+/** Var byggstrålen kommer ut ([x, y, z] i modellen), om inte högst upp på enheten. */
+export const BUILD_EMITTERS = {
+  acu: [0.7, 1.3, 0.78],
+  engineer: [0.12, 0.54, 0.39],
+  engineerT2: [0.14, 0.64, 0.46],
+};
 
 /** Modeller med origo på marken i mitten och framsidan mot +z. */
 const MODELS = {
@@ -289,111 +479,188 @@ const MODELS = {
   },
 
   /**
-   * UEF ACU: tung, upprätt stridsrobot. Brett, rundat hjärtformat bröstskydd
-   * med ventilspringor i två kolumner och en mittrygg, en liten hjälm med
-   * ansiktsgaller högt mellan axlarna, stora axelskydd i lagfärg med en rund
-   * ventil, räfflade överarmar och underarmar som är vågräta vapenkapslar
-   * framåt: en dubbelpipig till höger och Zephyr-kanonen med runda mynningar
-   * till vänster. Smal, segmenterad midja och kraftiga ben med vinklade
-   * pansarplåtar. Benen ('legL', 'legR') har leden i höften.
+   * Commandern, egen design: en framåtlutad, bredaxlad stridsmaskin i varmvitt
+   * keramiskt pansar över mörk mekanik. Fjädrande ben i tre led med spretande
+   * tår, en öppen reaktorkärna i bröstet, ett lågt sensorhuvud med bärnstensgult
+   * visir, en lång spolkanon som höger arm och en trefingrad byggklo som vänster,
+   * och ett reaktorpaket med två lutande skorstenar på ryggen.
+   *
+   * Delar: 'torso' och per sida 'leg', 'shin' och 'foot' (+ 'L'/'R'), se poseBiped.
    */
   acu() {
-    const { armor, armorDark, teamPanel, glow } = MATERIALS;
-    const HIP_Y = 1.0;
+    const { ceramic, armorDark, armor, tread, teamPanel, glow, amberGlow, energyGlow } = MATERIALS;
+    const HIP = [0.27, 1.04, -0.02];
+    // Knät sitter framför höften och hasen bakom; punkterna är relativt höften.
+    const KNEE = [0, -0.34, 0.22];
+    const HOCK = [0, -0.74, -0.14];
 
-    const leg = (name, x) => {
-      const side = Math.sign(x);
-      return namedGroup(name, [
-        chamferBox(0.18, 0.18, 0.2, armorDark, 0, 0, 0, 0.03), // höftled
-        chamferBox(0.16, 0.4, 0.18, armorDark, 0, -0.22, 0, 0.03), // lårben
-        prism([[-0.1, -0.02], [0.19, -0.02], [0.21, -0.38], [0.1, -0.47], [-0.08, -0.4]], 0.26, armor, 0, 0.03), // lårplåt
-        rotated(chamferBox(0.03, 0.36, 0.28, armor, side * 0.15, -0.2, 0.04, 0.01), 0, 0, side * 0.12), // utsvängd sidoplåt
-        chamferBox(0.02, 0.2, 0.18, teamPanel, side * 0.175, -0.2, 0.04, 0.005),
-        chamferBox(0.12, 0.025, 0.02, armorDark, 0, -0.16, 0.2, 0.004),
-        chamferBox(0.12, 0.025, 0.02, armorDark, 0, -0.22, 0.205, 0.004),
-        chamferBox(0.2, 0.15, 0.18, armorDark, 0, -0.5, 0.04, 0.03), // knä
-        prism([[0.06, -0.42], [0.21, -0.46], [0.2, -0.58], [0.06, -0.6]], 0.21, armor, 0, 0.02), // knäskydd
-        prism([[-0.11, -0.55], [0.15, -0.55], [0.17, -0.72], [0.11, -0.88], [-0.1, -0.88]], 0.25, armor, 0, 0.03), // smalben
-        chamferBox(0.15, 0.1, 0.15, armorDark, 0, -0.9, 0, 0.02), // vrist
-        prism([[-0.15, -1.0], [0.26, -1.0], [0.29, -0.94], [0.14, -0.88], [-0.13, -0.89]], 0.28, armorDark, 0, 0.02), // fot
-      ], x, HIP_Y, 0);
+    const leg = (key, side) => {
+      const x = side * HIP[0];
+      const ground = -(HIP[1] + HOCK[1]);
+      return [
+        namedGroup(`leg${key}`, [
+          disc(0.15, 0.24, armorDark, 0, 0, 0),
+          disc(0.1, 0.29, armor, 0, 0, 0),
+          prism([[-0.13, 0.04], [0.08, 0.11], [0.26, -0.16], [0.31, -0.32], [0.17, -0.4], [-0.06, -0.2]], 0.23, ceramic, 0, 0.025), // lår
+          prism([[-0.07, 0.03], [0.06, 0.07], [0.22, -0.18], [0.21, -0.28], [0.12, -0.27], [-0.03, -0.12]], 0.035, teamPanel, side * 0.135, 0.01),
+          strut([-side * 0.09, -0.08, -0.11], [-side * 0.09, -0.36, 0.1], 0.05, armor, true), // hydraulik
+          strut([side * 0.06, -0.12, -0.1], [side * 0.06, -0.36, 0.08], 0.05, armor, true),
+        ], x, HIP[1], HIP[2]),
+        namedGroup(`shin${key}`, [
+          disc(0.105, 0.28, armorDark, 0, 0, 0),
+          disc(0.06, 0.31, amberGlow, 0, 0, 0, 'x', 8),
+          prism([[0.05, 0.1], [0.13, -0.02], [-0.16, -0.4], [-0.32, -0.47], [-0.42, -0.4], [-0.36, -0.26], [-0.08, -0.03]], 0.19, ceramic, 0, 0.025),
+          prism([[0.05, 0.16], [0.17, 0.07], [0.12, -0.13], [0.04, -0.14]], 0.2, teamPanel, 0, 0.02), // knäskydd
+          chamferBox(0.21, 0.035, 0.12, armorDark, 0, -0.26, -0.19, 0.01),
+          strut([0, -0.1, -0.15], [0, -0.33, -0.42], 0.055, armor, true), // hälsena
+        ], x, HIP[1] + KNEE[1], HIP[2] + KNEE[2]),
+        namedGroup(`foot${key}`, [
+          disc(0.095, 0.24, armorDark, 0, 0, 0),
+          prism([[-0.1, 0.05], [0.07, 0.08], [0.24, ground + 0.14], [0.2, ground + 0.07], [-0.02, ground + 0.07], [-0.12, -0.08]], 0.16, armorDark, 0, 0.02), // mellanfot
+          prism([[0.02, 0.09], [0.1, 0.05], [0.25, ground + 0.17], [0.17, ground + 0.15]], 0.18, ceramic, 0, 0.015),
+          ...[-1, 1].map((toe) => {
+            const claw = prism([[-0.06, 0], [0.24, 0], [0.36, 0.03], [0.22, 0.12], [-0.04, 0.13]], 0.13, ceramic, 0, 0.02);
+            claw.position.set(toe * 0.085, ground, 0.14);
+            claw.rotation.y = toe * 0.24;
+            return claw;
+          }),
+          prism([[-0.26, ground], [-0.02, ground], [0, ground + 0.12], [-0.14, ground + 0.11]], 0.15, armorDark, 0, 0.02), // häl
+          chamferBox(0.26, 0.05, 0.3, tread, 0, ground + 0.03, 0.08, 0.015),
+        ], x, HIP[1] + HOCK[1], HIP[2] + HOCK[2]),
+      ];
     };
 
-    // Hjärtformat bröstskydd: två ovala halvor, springor i chevron och en mittrygg.
-    const chestHalves = [-1, 1].map((side) => {
-      const half = taper(0.2, 0.2, 0.06, armor, 0, 0, 0, 12);
-      half.rotation.x = Math.PI / 2;
-      half.scale.set(1, 1, 1.12);
-      half.position.set(side * 0.13, 0.66, 0.335);
-      return half;
-    });
-    const slots = [];
-    for (let i = 0; i < 4; i++) {
-      for (const side of [-1, 1]) {
-        slots.push(rotated(chamferBox(0.15, 0.026, 0.02, armorDark, side * 0.14, 0.57 + i * 0.065, 0.37, 0.004), 0, 0, -side * 0.12));
-      }
+    const core = [
+      // Bäcken och midja.
+      chamferBox(0.36, 0.2, 0.34, armorDark, 0, 0, 0, 0.04),
+      prism([[0.12, 0.08], [0.24, 0.06], [0.22, -0.16], [0.14, -0.2]], 0.22, ceramic, 0, 0.02),
+      chamferBox(0.07, 0.12, 0.03, teamPanel, 0, -0.05, 0.235, 0.008),
+      cylinder(0.17, 0.2, armorDark, 0, 0.16, -0.02, 10),
+      cylinder(0.2, 0.045, armor, 0, 0.14, -0.02, 10),
+      cylinder(0.21, 0.045, armor, 0, 0.21, -0.02, 10),
+      // Bålen: en kil som skjuter fram över midjan, med smalare buk.
+      prism([[-0.28, 0.24], [0.16, 0.24], [0.38, 0.4], [0.3, 0.5], [-0.32, 0.5]], 0.5, armorDark, 0, 0.03),
+      prism([[-0.34, 0.42], [0.36, 0.4], [0.5, 0.54], [0.46, 0.68], [0.22, 0.86], [-0.3, 0.88], [-0.42, 0.66]], 0.66, ceramic, 0, 0.04),
+      // Reaktorkärnan: ring, glöd och tre ekrar.
+      disc(0.165, 0.08, armorDark, 0, 0.57, 0.48, 'z', 16),
+      disc(0.125, 0.09, glow, 0, 0.57, 0.485, 'z', 16),
+      disc(0.045, 0.11, armor, 0, 0.57, 0.485, 'z', 8),
+      ...[0, 1, 2].map((i) => {
+        const a = Math.PI / 2 + (i * Math.PI * 2) / 3;
+        return strut([0, 0.57, 0.53], [Math.cos(a) * 0.15, 0.57 + Math.sin(a) * 0.15, 0.53], 0.028, armorDark);
+      }),
+      // Krage runt huvudet.
+      prism([[-0.24, 0.84], [0.22, 0.82], [0.2, 0.92], [-0.22, 0.96]], 0.38, armorDark, 0, 0.02),
+      // Huvudet: lågt och brett, med visir, kindplåtar och en kam.
+      prism([[-0.12, 0.94], [0.26, 0.92], [0.36, 0.99], [0.3, 1.07], [0.04, 1.13], [-0.14, 1.06]], 0.24, ceramic, 0, 0.025),
+      rotated(chamferBox(0.2, 0.05, 0.05, amberGlow, 0, 1.025, 0.335, 0.012), -0.65),
+      prism([[-0.16, 1.05], [0.22, 1.1], [0.06, 1.17], [-0.22, 1.15]], 0.05, teamPanel, 0, 0.01),
+    ];
+
+    for (const side of [-1, 1]) {
+      core.push(
+        prism([[-0.02, 0.9], [0.3, 0.9], [0.34, 0.98], [0.02, 1.03]], 0.05, armorDark, side * 0.15, 0.01), // kind
+        // Bröstplåt i lagfärg och ventiler bredvid kärnan.
+        rotated(chamferBox(0.13, 0.19, 0.03, teamPanel, side * 0.26, 0.755, 0.375, 0.01), -0.82),
+        ...[0, 1, 2].map((i) => chamferBox(0.1, 0.02, 0.03, armorDark, side * 0.255, 0.51 + i * 0.045, 0.485, 0.005)),
+        // Sidopansar under armen.
+        prism([[-0.26, 0.36], [0.24, 0.34], [0.3, 0.5], [-0.3, 0.52]], 0.05, ceramic, side * 0.29, 0.015),
+        // Axelled och axelskydd i två lager som lutar utåt.
+        disc(0.13, 0.32, armorDark, side * 0.45, 0.72, 0),
+      );
+      const pauldron = new THREE.Group();
+      pauldron.position.set(side * 0.66, 0.79, -0.01);
+      pauldron.rotation.z = -side * 0.2;
+      pauldron.add(
+        prism([[-0.33, -0.14], [0.33, -0.14], [0.39, 0.02], [0.22, 0.17], [-0.22, 0.17], [-0.39, 0.02]], 0.36, ceramic, 0, 0.035),
+        prism([[-0.2, 0.16], [0.2, 0.16], [0.13, 0.235], [-0.13, 0.235]], 0.28, teamPanel, 0, 0.015),
+        prism([[-0.22, -0.1], [0.22, -0.1], [0.27, 0.01], [0.15, 0.11], [-0.15, 0.11], [-0.27, 0.01]], 0.03, armorDark, side * 0.19, 0.01),
+        chamferBox(0.03, 0.05, 0.2, teamPanel, side * 0.205, 0.0, 0, 0.008),
+        chamferBox(0.26, 0.03, 0.05, armorDark, 0, 0.115, 0.29, 0.008),
+        chamferBox(0.26, 0.03, 0.05, armorDark, 0, 0.115, -0.29, 0.008),
+        chamferBox(0.07, 0.04, 0.03, amberGlow, 0, 0.03, 0.4, 0.008),
+      );
+      core.push(
+        pauldron,
+        // Överarm med hylsa och armbåge.
+        strut([side * 0.66, 0.68, -0.02], [side * 0.7, 0.32, -0.08], 0.14, armorDark),
+        strut([side * 0.665, 0.62, -0.03], [side * 0.69, 0.45, -0.06], 0.19, ceramic),
+        disc(0.115, 0.24, armorDark, side * 0.7, 0.29, -0.08),
+        disc(0.06, 0.27, armor, side * 0.7, 0.29, -0.08, 'x', 8),
+      );
     }
 
-    const arms = [-1, 1].flatMap((side) => {
-      const x = side * 0.5;
-      return [
-        // Axelskydd med lagfärgad, avtrappad topp och en rund ventil.
-        chamferBox(0.34, 0.26, 0.42, armor, side * 0.48, 0.84, 0, 0.06),
-        chamferBox(0.3, 0.09, 0.36, teamPanel, side * 0.49, 1.0, -0.01, 0.03),
-        chamferBox(0.03, 0.16, 0.36, teamPanel, side * 0.655, 0.84, 0, 0.008),
-        taper(0.075, 0.075, 0.03, armorDark, side * 0.45, 1.05, 0.11, 12),
-        taper(0.04, 0.04, 0.035, armor, side * 0.45, 1.053, 0.11, 10),
-        // Räfflad överarm och armbåge.
-        chamferBox(0.14, 0.3, 0.15, armor, x, 0.6, 0, 0.03),
-        ...[0.52, 0.6, 0.68].map((y) => chamferBox(0.17, 0.035, 0.18, armorDark, x, y, 0, 0.008)),
-        chamferBox(0.16, 0.16, 0.16, armorDark, x, 0.42, 0.02, 0.03),
-      ];
-    });
-
-    // Höger underarm: dubbelpipig vapenkapsel framåt.
-    const rightGun = [
-      chamferBox(0.22, 0.22, 0.62, armor, -0.52, 0.38, 0.28, 0.04),
-      chamferBox(0.2, 0.02, 0.5, teamPanel, -0.52, 0.495, 0.26, 0.005),
-      chamferBox(0.02, 0.14, 0.5, teamPanel, -0.635, 0.38, 0.26, 0.005),
-      ...[0.12, 0.2, 0.28].map((z) => chamferBox(0.02, 0.1, 0.03, armorDark, -0.405, 0.38, z, 0.004)),
-      ...[0.33, 0.43].flatMap((y) => [
-        strut([-0.52, y, 0.58], [-0.52, y, 0.78], 0.075, armorDark, true),
-        strut([-0.52, y, 0.78], [-0.52, y, 0.795], 0.055, glow, true),
+    // Höger arm: spolkanonen, med kylmantel, glödande spolar och mynningsbroms.
+    const gx = -0.7;
+    const cannon = [
+      prism([[-0.24, 0.16], [0.28, 0.13], [0.34, 0.2], [0.34, 0.36], [0.26, 0.43], [-0.18, 0.43], [-0.28, 0.32]], 0.26, ceramic, gx, 0.03),
+      chamferBox(0.03, 0.12, 0.34, teamPanel, gx - 0.14, 0.29, 0.06, 0.01),
+      disc(0.13, 0.2, armorDark, gx, 0.29, -0.28), // ackumulator
+      disc(0.07, 0.23, glow, gx, 0.29, -0.28, 'x', 10),
+      strut([gx, 0.28, 0.3], [gx, 0.28, 1.02], 0.13, armorDark, true),
+      ...[0.42, 0.53, 0.64].flatMap((z) => [
+        disc(0.105, 0.05, armor, gx, 0.28, z, 'z', 12),
+        disc(0.085, 0.045, glow, gx, 0.28, z + 0.05, 'z', 12),
       ]),
-    ];
-    // Vänster underarm: Zephyr-kanonen, en grov kapsel med två runda mynningar.
-    const leftGun = [
-      chamferBox(0.27, 0.27, 0.6, armor, 0.53, 0.38, 0.27, 0.05),
-      chamferBox(0.24, 0.02, 0.48, teamPanel, 0.53, 0.52, 0.25, 0.005),
-      chamferBox(0.02, 0.16, 0.48, teamPanel, 0.67, 0.38, 0.25, 0.005),
-      strut([0.53, 0.4, 0.56], [0.53, 0.4, 0.66], 0.2, armorDark, true),
-      strut([0.53, 0.4, 0.66], [0.53, 0.4, 0.668], 0.09, glow, true),
-      strut([0.53, 0.27, 0.56], [0.53, 0.27, 0.62], 0.09, armorDark, true),
-      strut([0.53, 0.27, 0.62], [0.53, 0.27, 0.63], 0.06, glow, true),
+      chamferBox(0.09, 0.05, 0.56, ceramic, gx, 0.41, 0.54, 0.015),
+      chamferBox(0.08, 0.04, 0.4, armorDark, gx, 0.16, 0.5, 0.012),
+      chamferBox(0.2, 0.17, 0.15, ceramic, gx, 0.28, 0.98, 0.03),
+      chamferBox(0.22, 0.05, 0.05, armorDark, gx, 0.28, 0.98, 0.01),
+      disc(0.05, 0.02, glow, gx, 0.28, 1.06, 'z', 10),
     ];
 
-    const upper = namedGroup('torso', [
-      chamferBox(0.4, 0.16, 0.28, armorDark, 0, 0, 0, 0.03), // bäcken
-      chamferBox(0.26, 0.07, 0.22, armorDark, 0, 0.13, 0, 0.02), // midja, två segment
-      chamferBox(0.28, 0.07, 0.23, armor, 0, 0.21, 0, 0.02),
-      prism([[-0.22, 0.3], [0.16, 0.3], [0.26, 0.45], [0.27, 0.75], [0.18, 0.92], [-0.22, 0.92], [-0.27, 0.6]], 0.7, armor, 0, 0.04),
-      ...chestHalves,
-      ...slots,
-      chamferBox(0.05, 0.34, 0.04, armor, 0, 0.66, 0.365, 0.01), // mittrygg
-      chamferBox(0.44, 0.36, 0.18, armorDark, 0, 0.65, -0.28, 0.04), // ryggsäck
-      cylinder(0.05, 0.16, armor, -0.12, 0.88, -0.31, 8),
-      cylinder(0.05, 0.16, armor, 0.12, 0.88, -0.31, 8),
-      // Liten hjälm med ansiktsgaller, högt mellan axlarna.
-      chamferBox(0.12, 0.08, 0.12, armorDark, 0, 0.95, 0, 0.02), // hals
-      prism([[-0.08, 0.95], [0.11, 0.95], [0.15, 1.05], [0.08, 1.21], [-0.07, 1.19], [-0.1, 1.02]], 0.17, armor, 0, 0.02),
-      ...[1.0, 1.035, 1.07].map((y) => chamferBox(0.08, 0.012, 0.015, armorDark, 0, y, 0.16, 0.003)),
-      chamferBox(0.1, 0.018, 0.015, glow, 0, 1.105, 0.143, 0.003), // visir
-      ...arms,
-      ...rightGun,
-      ...leftGun,
-    ], 0, HIP_Y, 0);
+    // Vänster arm: byggklon, tre leder runt en glödande kristall.
+    const cx = 0.7;
+    const cy = 0.28;
+    const fabricator = [
+      prism([[-0.22, 0.15], [0.24, 0.13], [0.32, 0.2], [0.32, 0.36], [0.24, 0.42], [-0.16, 0.42], [-0.26, 0.3]], 0.26, ceramic, cx, 0.03),
+      chamferBox(0.03, 0.12, 0.34, teamPanel, cx + 0.14, 0.28, 0.04, 0.01),
+      disc(0.13, 0.08, armorDark, cx, cy, 0.38, 'z', 12),
+      disc(0.09, 0.09, amberGlow, cx, cy, 0.4, 'z', 12),
+      ...[0, 1, 2].flatMap((i) => {
+        const a = Math.PI / 2 + (i * Math.PI * 2) / 3;
+        const at = (r, z) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r, z];
+        return [
+          strut(at(0.09, 0.4), at(0.18, 0.54), 0.065, armorDark),
+          strut(at(0.18, 0.54), at(0.15, 0.7), 0.06, ceramic),
+          strut(at(0.15, 0.7), at(0.06, 0.8), 0.04, armorDark),
+          chamferBox(0.08, 0.08, 0.08, armor, ...at(0.18, 0.54), 0.015),
+        ];
+      }),
+    ];
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), glow);
+    crystal.scale.set(1, 1, 1.7);
+    crystal.position.set(cx, cy, 0.58);
+    fabricator.push(crystal);
 
-    return [leg('legR', -0.2), leg('legL', 0.2), upper];
+    // Ryggen: reaktorpaket med kylflänsar, två skorstenar och en mast.
+    const pack = [
+      prism([[-0.62, 0.46], [-0.36, 0.4], [-0.34, 0.86], [-0.5, 0.9], [-0.64, 0.76]], 0.48, armorDark, 0, 0.03),
+      chamferBox(0.36, 0.05, 0.16, teamPanel, 0, 0.9, -0.42, 0.012),
+      ...[-2, -1, 0, 1, 2].map((i) => chamferBox(0.03, 0.26, 0.06, armor, i * 0.075, 0.62, -0.655, 0.008)),
+      chamferBox(0.34, 0.025, 0.05, energyGlow, 0, 0.8, -0.63, 0.006),
+      ...[-1, 1].flatMap((side) => {
+        const base = [side * 0.17, 0.82, -0.52];
+        const top = [side * 0.23, 1.16, -0.68];
+        const at = (k) => base.map((v, i) => v + (top[i] - v) * k);
+        return [
+          strut(base, top, 0.15, armorDark, true),
+          strut(at(0.15), at(0.5), 0.19, ceramic, true),
+          strut(at(0.6), at(0.68), 0.18, armor, true),
+          strut(at(0.86), at(1.02), 0.18, armor, true),
+          strut(at(1), at(1.04), 0.12, energyGlow, true),
+        ];
+      }),
+      strut([-0.28, 0.84, -0.38], [-0.31, 1.42, -0.46], 0.022, armorDark, true),
+      strut([-0.28, 0.84, -0.38], [-0.29, 1.02, -0.4], 0.05, armor, true),
+      chamferBox(0.045, 0.045, 0.045, amberGlow, -0.31, 1.43, -0.46, 0.01),
+    ];
+
+    return [
+      ...leg('R', -1),
+      ...leg('L', 1),
+      namedGroup('torso', [...core, ...cannon, ...fabricator, ...pack], 0, HIP[1], HIP[2]),
+    ];
   },
 
   /**
@@ -410,7 +677,9 @@ const MODELS = {
       rotated(chamferBox(0.3, 0.02, 0.36, enemyPanel, 0, 0.775, 0.18, 0.005), 0.26),
       // Huvud med tre ögon.
       prism([[0.36, 0.5], [0.6, 0.52], [0.62, 0.6], [0.44, 0.66], [0.32, 0.64]], 0.26, cybranDark, 0, 0.02),
-      ...[-0.07, 0, 0.07].map((x) => chamferBox(0.035, 0.03, 0.02, enemyGlow, x, 0.59, 0.625, 0.005)),
+      ...[-0.07, 0, 0.07].map((x) => chamferBox(0.035, 0.03, 0.02, enemyGlow, x, 0.575, 0.635, 0.006)),
+      // Vassa käftar under huvudet.
+      ...[-1, 1].map((side) => strut([side * 0.1, 0.52, 0.5], [side * 0.05, 0.42, 0.7], 0.04, cybran)),
       // Bakre motorkåpa med ventiler.
       chamferBox(0.36, 0.18, 0.16, cybranDark, 0, 0.62, -0.56, 0.03),
       chamferBox(0.26, 0.03, 0.02, enemyGlow, 0, 0.63, -0.645, 0.005),
@@ -440,11 +709,6 @@ const MODELS = {
    */
   mole() {
     const { cybran, cybranDark, enemyPanel, enemyGlow } = MATERIALS;
-    const dish = taper(0.17, 0.03, 0.07, cybranDark, 0, 0, 0, 10);
-    dish.position.set(0, 1.0, -0.12);
-    dish.rotation.x = 0.6;
-    const dishGlow = taper(0.04, 0.04, 0.04, enemyGlow, 0, 1.03, -0.1, 8);
-    dishGlow.rotation.x = 0.6;
     return mergeByMaterial([
       taper(0.2, 0.26, 0.12, cybran, 0, 0.42, 0, 8), // underrede
       taper(0.13, 0.22, 0.12, cybran, 0, 0.54, 0, 8), // kupol
@@ -452,8 +716,9 @@ const MODELS = {
       prism([[0.15, 0.4], [0.32, 0.43], [0.3, 0.5], [0.15, 0.54]], 0.16, cybranDark, 0, 0.015), // nos
       chamferBox(0.1, 0.03, 0.02, enemyGlow, 0, 0.47, 0.32, 0.005),
       strut([0, 0.58, -0.08], [0, 0.98, -0.12], 0.035, cybranDark, true),
-      dish,
-      dishGlow,
+      dish(0.2, cybran, 0, 0.97, -0.13, 0.6),
+      strut([0, 0.98, -0.12], [0, 1.1, -0.04], 0.025, cybranDark, true),
+      chamferBox(0.05, 0.05, 0.05, enemyGlow, 0, 1.11, -0.03, 0.01),
       strut([-0.08, 0.58, -0.12], [-0.16, 0.9, -0.3], 0.015, cybranDark, true),
       strut([0.08, 0.58, -0.12], [0.16, 0.9, -0.3], 0.015, cybranDark, true),
     ]).concat(insectLegs([[-0.14, 0.12], [0.14, 0.12], [-0.14, -0.12], [0.14, -0.12]], { hipY: 0.42, reach: 0.42, kneeY: 0.6, t: 0.045 }));
@@ -474,8 +739,7 @@ const MODELS = {
       taper(0.24, 0.3, 0.1, cybranDark, 0, 0.8, -0.1, 8),
       taper(0.31, 0.31, 0.025, enemyPanel, 0, 0.765, -0.1, 8),
       prism([[-0.32, 0.84], [0.12, 0.84], [0.2, 0.96], [-0.1, 1.08], [-0.34, 1.0]], 0.36, cybran, 0, 0.02),
-      strut([0, 0.98, -0.05], [0, 1.5, 0.45], 0.15, cybranDark, true),
-      strut([0, 1.02, -0.01], [0, 1.2, 0.16], 0.22, cybran, true),
+      ...gunBarrel([0, 0.98, -0.05], [0, 1.5, 0.45], 0.14, { barrel: cybranDark, sleeve: cybran }),
       strut([0, 1.5, 0.45], [0, 1.54, 0.49], 0.12, enemyGlow, true),
       chamferBox(0.04, 0.03, 0.3, enemyGlow, 0, 1.085, -0.15, 0.01),
     ];
@@ -503,16 +767,12 @@ const MODELS = {
     for (const side of [-1, 1]) {
       const x = side * 0.37;
       hull.push(
-        prism([[-0.8, 0.12], [-0.7, 0.02], [0.7, 0.02], [0.82, 0.14], [0.74, 0.29], [-0.74, 0.29]], 0.24, tread, x),
-        prism([[-0.78, 0.27], [0.78, 0.27], [0.84, 0.34], [0.74, 0.39], [-0.76, 0.39]], 0.27, armor, x), // stänkskärm
-        chamferBox(0.06, 0.02, 1.15, teamPanel, x + side * 0.05, 0.4, -0.02, 0.005),
+        ...track({ x, half: 0.8, h: 0.29, w: 0.24, wheels: 6 }),
+        prism([[-0.78, 0.29], [0.78, 0.29], [0.86, 0.33], [0.74, 0.4], [-0.76, 0.4]], 0.27, armor, x), // stänkskärm
+        chamferBox(0.06, 0.02, 1.15, teamPanel, x + side * 0.05, 0.41, -0.02, 0.005),
+        chamferBox(0.1, 0.07, 0.24, armorDark, x, 0.43, -0.5, 0.015), // packlåda
+        strut([side * 0.2, 0.42, -0.74], [side * 0.2, 0.42, -0.86], 0.08, armorDark, true), // avgasrör
       );
-      for (const z of [-0.56, -0.28, 0, 0.28, 0.56]) {
-        const wheel = cylinder(0.1, 0.04, armorDark, side * 0.495, 0.13, z, 10);
-        const hub = cylinder(0.045, 0.03, armor, side * 0.515, 0.13, z, 8);
-        wheel.rotation.z = hub.rotation.z = Math.PI / 2;
-        hull.push(wheel, hub);
-      }
     }
     // Skrov med sluttande front, motordäck baktill och strålkastare.
     hull.push(prism([[-0.74, 0.2], [0.56, 0.2], [0.82, 0.34], [0.66, 0.49], [-0.66, 0.49], [-0.77, 0.4]], 0.54, armor, 0, 0.03));
@@ -522,8 +782,6 @@ const MODELS = {
     for (const z of [-0.58, -0.47, -0.36]) hull.push(box(0.36, 0.02, 0.03, armor, 0, 0.53, z));
     for (const x of [-0.19, 0.19]) hull.push(chamferBox(0.07, 0.05, 0.03, glow, x, 0.32, 0.79, 0.01));
 
-    const barrel = cylinder(0.045, 0.8, armor, 0, 0.11, 0.78, 10);
-    barrel.rotation.x = Math.PI / 2;
     const hatch = cylinder(0.08, 0.05, armorDark, -0.08, 0.24, -0.1, 10);
     const turret = namedGroup('turret', [
       prism([[-0.32, 0], [0.26, 0], [0.36, 0.11], [0.26, 0.21], [-0.26, 0.21], [-0.36, 0.12]], 0.42, armor, 0, 0.03),
@@ -533,8 +791,10 @@ const MODELS = {
       chamferBox(0.07, 0.07, 0.09, armorDark, 0.13, 0.26, -0.18, 0.01), // sensor
       chamferBox(0.04, 0.03, 0.02, glow, 0.13, 0.27, -0.125, 0.005),
       chamferBox(0.17, 0.14, 0.12, armorDark, 0, 0.11, 0.38), // mantel
-      barrel,
-      chamferBox(0.1, 0.07, 0.11, armorDark, 0, 0.11, 1.2, 0.01), // mynningsbroms
+      ...gunBarrel([0, 0.11, 0.42], [0, 0.11, 1.22], 0.075),
+      prism([[-0.46, 0.05], [-0.34, 0.02], [-0.34, 0.2], [-0.46, 0.17]], 0.34, armorDark, 0, 0.02), // packkorg
+      ...[-0.17, 0.17].flatMap((x) => [0, 1].map((k) => strut([x, 0.19, 0.08 + k * 0.06], [x * 1.3, 0.25, 0.13 + k * 0.06], 0.035, armorDark, true))), // rökkastare
+      strut([-0.15, 0.2, -0.24], [-0.17, 0.52, -0.3], 0.012, armorDark, true), // antenn
     ], 0, 0.49, -0.04);
 
     return [...mergeByMaterial(hull), turret];
@@ -542,7 +802,7 @@ const MODELS = {
 
   /** UEF Snoop (Land Scout): snabb, fyrhjulig spaningsbil med kulspruta och sensorparabol ('turret'). */
   snoop() {
-    const { armor, armorDark, tread, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, tread, teamPanel, glow, amberGlow } = MATERIALS;
     const parts = [
       prism([[-0.42, 0.14], [0.3, 0.14], [0.44, 0.24], [0.34, 0.34], [-0.36, 0.36]], 0.42, armor, 0, 0.025),
       chamferBox(0.3, 0.02, 0.4, teamPanel, 0, 0.375, -0.06, 0.005),
@@ -550,18 +810,22 @@ const MODELS = {
     ];
     for (const side of [-1, 1]) {
       for (const z of [-0.26, 0.26]) {
-        parts.push(rotated(cylinder(0.13, 0.1, tread, side * 0.26, 0.13, z, 10), 0, 0, Math.PI / 2));
-        parts.push(rotated(cylinder(0.06, 0.11, armorDark, side * 0.265, 0.13, z, 8), 0, 0, Math.PI / 2));
+        parts.push(...roadWheel(0.135, 0.1, side * 0.27, 0.135, z));
+        parts.push(prism([[z - 0.17, 0.2], [z + 0.17, 0.2], [z + 0.1, 0.3], [z - 0.1, 0.3]], 0.12, armor, side * 0.27, 0.012)); // hjulhus
       }
-      parts.push(prism([[-0.42, 0.22], [0.42, 0.22], [0.36, 0.28], [-0.36, 0.28]], 0.1, armorDark, side * 0.27, 0.01)); // stänkskärm
+      parts.push(
+        chamferBox(0.03, 0.03, 0.22, teamPanel, side * 0.225, 0.29, 0, 0.006),
+        chamferBox(0.05, 0.03, 0.02, amberGlow, side * 0.13, 0.3, -0.385, 0.005), // baklyktor
+        strut([side * 0.17, 0.17, 0.4], [side * 0.17, 0.17, 0.5], 0.03, armorDark),
+      );
     }
-    const dish = rotated(taper(0.12, 0.02, 0.04, armorDark, -0.05, 0.3, -0.1, 10), -0.5);
+    parts.push(chamferBox(0.44, 0.05, 0.04, armorDark, 0, 0.17, 0.5, 0.012)); // stötfångare
     const turret = namedGroup('turret', [
       chamferBox(0.2, 0.1, 0.22, armorDark, 0, 0.05, 0, 0.02),
-      strut([0.05, 0.08, 0.05], [0.05, 0.08, 0.34], 0.035, armorDark, true), // kulspruta
+      ...gunBarrel([0.05, 0.08, 0.08], [0.05, 0.08, 0.4], 0.032), // kulspruta
       strut([-0.05, 0.1, -0.08], [-0.05, 0.28, -0.1], 0.02, armorDark, true),
-      dish,
-      chamferBox(0.03, 0.03, 0.02, glow, -0.05, 0.31, -0.07, 0.005),
+      dish(0.15, armor, -0.05, 0.28, -0.1, 0.9),
+      chamferBox(0.03, 0.03, 0.02, glow, -0.05, 0.34, -0.02, 0.005),
     ], 0, 0.36, -0.02);
     return [...mergeByMaterial(parts), turret];
   },
@@ -572,12 +836,14 @@ const MODELS = {
    * Benen ('legL', 'legR') har leden i höften.
    */
   mechMarine() {
-    const { armor, armorDark, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, teamPanel, glow, amberGlow } = MATERIALS;
     const HIP_Y = 0.48;
     const leg = (name, x) => namedGroup(name, [
       chamferBox(0.1, 0.1, 0.12, armorDark, 0, 0, 0, 0.02),
       prism([[-0.06, -0.02], [0.08, -0.02], [0.09, -0.22], [-0.05, -0.24]], 0.12, armor, 0, 0.015),
-      prism([[-0.05, -0.24], [0.08, -0.24], [0.05, -0.42], [-0.06, -0.42]], 0.11, armor, 0, 0.015),
+        disc(0.05, 0.13, armorDark, 0, -0.23, 0.02),
+      prism([[0.03, -0.17], [0.1, -0.19], [0.1, -0.27], [0.04, -0.28]], 0.1, teamPanel, 0, 0.01), // knäskydd
+      prism([[-0.07, -0.25], [0.07, -0.25], [0.06, -0.42], [-0.06, -0.42]], 0.11, armor, 0, 0.015),
       prism([[-0.08, -0.48], [0.14, -0.48], [0.15, -0.45], [0.06, -0.41], [-0.07, -0.41]], 0.13, armorDark, 0, 0.01),
     ], x, HIP_Y, 0);
     const upper = namedGroup('turret', [
@@ -585,14 +851,19 @@ const MODELS = {
       prism([[-0.12, 0.08], [0.1, 0.08], [0.15, 0.18], [0.12, 0.34], [-0.12, 0.34]], 0.3, armor, 0, 0.02), // bål
       chamferBox(0.16, 0.02, 0.14, teamPanel, 0, 0.35, 0.0, 0.005),
       prism([[-0.05, 0.34], [0.08, 0.34], [0.11, 0.39], [0.06, 0.45], [-0.05, 0.44]], 0.1, armor, 0, 0.01), // huvud
-      chamferBox(0.06, 0.012, 0.01, glow, 0, 0.395, 0.11, 0.002),
+      rotated(chamferBox(0.08, 0.025, 0.02, amberGlow, 0, 0.405, 0.1, 0.004), -0.4),
       ...[-1, 1].flatMap((side) => [
-        chamferBox(0.1, 0.1, 0.14, armor, side * 0.2, 0.3, 0, 0.02), // axel
+        rotated(prism([[-0.1, -0.05], [0.1, -0.05], [0.11, 0.02], [0.06, 0.07], [-0.06, 0.07], [-0.11, 0.02]], 0.12, armor, 0, 0.015), 0, 0, 0).translateX(side * 0.21).translateY(0.31), // axel
+        chamferBox(0.09, 0.02, 0.1, teamPanel, side * 0.21, 0.39, 0, 0.005),
         chamferBox(0.08, 0.16, 0.1, armorDark, side * 0.21, 0.18, 0.02, 0.015), // arm
         chamferBox(0.09, 0.08, 0.2, armor, side * 0.21, 0.1, 0.1, 0.015), // vapenarm
         chamferBox(0.02, 0.05, 0.16, teamPanel, side * 0.258, 0.1, 0.1, 0.004),
-        strut([side * 0.21, 0.09, 0.2], [side * 0.21, 0.09, 0.32], 0.03, armorDark, true),
+        ...gunBarrel([side * 0.21, 0.1, 0.18], [side * 0.21, 0.1, 0.36], 0.032),
       ]),
+      // Ryggsäck med två utblås.
+      chamferBox(0.2, 0.18, 0.08, armorDark, 0, 0.24, -0.16, 0.015),
+      ...[-0.05, 0.05].map((x) => strut([x, 0.3, -0.16], [x, 0.38, -0.21], 0.05, armorDark, true)),
+      chamferBox(0.1, 0.06, 0.02, glow, 0, 0.21, 0.135, 0.006), // bröstlampa
     ], 0, HIP_Y, 0);
     return [leg('legR', -0.09), leg('legL', 0.09), upper];
   },
@@ -608,13 +879,15 @@ const MODELS = {
       chamferBox(0.56, 0.1, 1.15, armorDark, 0, 0.24, 0, 0.02), // chassi
       prism([[0.22, 0.29], [0.5, 0.29], [0.58, 0.36], [0.48, 0.5], [0.22, 0.5]], 0.46, armor, 0, 0.025), // hytt
       rotated(chamferBox(0.36, 0.02, 0.08, glow, 0, 0.43, 0.535, 0.004), 0.95), // vindruta
+      ...[-0.18, 0.18].map((x) => chamferBox(0.09, 0.05, 0.03, glow, x, 0.33, 0.57, 0.01)), // strålkastare
+      chamferBox(0.3, 0.03, 0.12, teamPanel, 0, 0.515, 0.33, 0.006), // hyttak
+      chamferBox(0.5, 0.06, 0.05, armorDark, 0, 0.25, 0.6, 0.012), // stötfångare
       chamferBox(0.48, 0.05, 0.62, armor, 0, 0.31, -0.2, 0.01), // flak
       chamferBox(0.5, 0.02, 0.08, teamPanel, 0, 0.345, 0.15, 0.005),
     ];
     for (const side of [-1, 1]) {
       for (const z of [-0.42, -0.08, 0.36]) {
-        parts.push(rotated(cylinder(0.15, 0.12, tread, side * 0.3, 0.15, z, 12), 0, 0, Math.PI / 2));
-        parts.push(rotated(cylinder(0.07, 0.13, armorDark, side * 0.305, 0.15, z, 8), 0, 0, Math.PI / 2));
+        parts.push(...roadWheel(0.155, 0.13, side * 0.31, 0.155, z));
       }
       parts.push(
         prism([[-0.58, 0.26], [0.56, 0.26], [0.5, 0.32], [-0.52, 0.32]], 0.1, armor, side * 0.31, 0.01), // stänkskärm
@@ -630,9 +903,9 @@ const MODELS = {
       chamferBox(0.3, 0.14, 0.32, armor, 0, 0.14, 0, 0.025), // vagga
       chamferBox(0.04, 0.2, 0.22, armor, -0.13, 0.26, 0.04, 0.01), // sidosköldar
       chamferBox(0.04, 0.2, 0.22, armor, 0.13, 0.26, 0.04, 0.01),
-      strut([0, 0.26, 0.0], [0, 0.78, 0.62], 0.11, armorDark, true), // rör
+      ...gunBarrel([0, 0.26, 0.0], [0, 0.84, 0.69], 0.11), // rör
       strut([0, 0.3, 0.05], [0, 0.46, 0.24], 0.17, armor, true), // rekylhylsa
-      strut([0, 0.74, 0.57], [0, 0.82, 0.67], 0.15, armorDark, true), // mynning
+      chamferBox(0.32, 0.03, 0.12, teamPanel, 0, 0.215, -0.1, 0.006),
       strut([-0.08, 0.16, -0.08], [-0.08, 0.42, 0.22], 0.035, armor, true), // hydraulik
       strut([0.08, 0.16, -0.08], [0.08, 0.42, 0.22], 0.035, armor, true),
     ], 0, 0.33, -0.25);
@@ -647,7 +920,7 @@ const MODELS = {
     ];
     for (const side of [-1, 1]) {
       parts.push(
-        prism([[-0.52, 0.09], [-0.45, 0.01], [0.45, 0.01], [0.54, 0.09], [0.48, 0.22], [-0.48, 0.22]], 0.18, tread, side * 0.32),
+        ...track({ x: side * 0.32, half: 0.52, h: 0.22, w: 0.18, wheels: 5 }),
         prism([[-0.5, 0.2], [0.5, 0.2], [0.54, 0.26], [0.46, 0.29], [-0.48, 0.29]], 0.2, armor, side * 0.33, 0.015),
         chamferBox(0.05, 0.015, 0.7, teamPanel, side * 0.37, 0.3, 0, 0.004),
       );
@@ -657,11 +930,13 @@ const MODELS = {
       chamferBox(0.34, 0.2, 0.3, armor, 0, 0.2, 0, 0.03),
       chamferBox(0.36, 0.02, 0.2, teamPanel, 0, 0.31, -0.02, 0.005),
       ...[-0.12, 0.12].flatMap((x) => [
-        strut([x, 0.24, 0.05], [x, 0.66, 0.42], 0.07, armorDark), // rälskanon
+        ...[-0.03, 0.03].map((d) => strut([x + d, 0.24, 0.05], [x + d, 0.68, 0.44], 0.035, armorDark)), // rälskanon
+        ...[0.45, 0.62, 0.8].map((k) => chamferBox(0.11, 0.05, 0.05, armor, x, 0.24 + 0.44 * k, 0.05 + 0.39 * k, 0.01)),
         strut([x, 0.25, 0.06], [x, 0.4, 0.19], 0.1, armor),
-        strut([x, 0.66, 0.42], [x, 0.69, 0.45], 0.05, glow, true),
+        strut([x, 0.28, 0.085], [x, 0.67, 0.43], 0.022, glow),
       ]),
-      chamferBox(0.08, 0.06, 0.05, armorDark, 0, 0.32, -0.16, 0.01), // radar
+      strut([0, 0.3, -0.12], [0, 0.42, -0.14], 0.03, armorDark, true),
+      dish(0.09, armor, 0, 0.42, -0.14, 0.8), // radar
     ], 0, 0.38, -0.04);
     return [...mergeByMaterial(parts), turret];
   },
@@ -671,8 +946,10 @@ const MODELS = {
    * tvådelad kranarm med byggnozzel och ett motorblock baktill.
    */
   engineer() {
-    const { armor, armorDark, tread, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, tread, teamPanel, glow, hazard, amberGlow } = MATERIALS;
     const parts = [
+      ...[-0.12, -0.04, 0.04, 0.12].map((x) => rotated(box(0.035, 0.012, 0.1, hazard, x, 0.283, 0.49, 0), 0.8, 0.4)), // varningsränder
+      cylinder(0.03, 0.05, amberGlow, -0.15, 0.5, 0.06, 8), // varningsljus
       prism([[-0.5, 0.12], [0.38, 0.12], [0.54, 0.22], [0.44, 0.32], [-0.46, 0.34]], 0.42, armor, 0, 0.025), // skrov
       prism([[0, 0.32], [0.3, 0.32], [0.36, 0.38], [0.22, 0.48], [0, 0.48]], 0.22, armorDark, -0.08, 0.02), // hytt
       rotated(chamferBox(0.16, 0.02, 0.07, glow, -0.08, 0.44, 0.3, 0.004), 0.62), // fönster
@@ -681,16 +958,17 @@ const MODELS = {
       strut([-0.2, 0.34, -0.42], [-0.22, 0.75, -0.46], 0.012, armorDark, true), // antenn
       // Kranarm: vridbar fot, två led och en nozzel.
       taper(0.08, 0.1, 0.08, armorDark, 0.12, 0.38, -0.22, 10),
-      strut([0.12, 0.42, -0.22], [0.12, 0.72, -0.02], 0.06, armor),
+      strut([0.12, 0.42, -0.22], [0.12, 0.72, -0.02], 0.06, hazard),
+      strut([0.12, 0.46, -0.1], [0.12, 0.62, -0.02], 0.03, armor, true), // hydraulik
       chamferBox(0.08, 0.08, 0.08, armorDark, 0.12, 0.72, -0.02, 0.015),
-      strut([0.12, 0.72, -0.02], [0.12, 0.6, 0.32], 0.05, armor),
+      strut([0.12, 0.72, -0.02], [0.12, 0.6, 0.32], 0.05, hazard),
       strut([0.12, 0.6, 0.32], [0.12, 0.55, 0.38], 0.07, armorDark, true), // nozzel
       strut([0.12, 0.55, 0.38], [0.12, 0.54, 0.39], 0.05, glow, true),
     ];
     for (const side of [-1, 1]) {
       const x = side * 0.3;
       parts.push(
-        prism([[-0.52, 0.07], [-0.44, 0], [0.44, 0], [0.52, 0.08], [0.46, 0.17], [-0.46, 0.17]], 0.16, tread, x),
+        ...track({ x, half: 0.51, h: 0.17, w: 0.16, wheels: 5 }),
         prism([[-0.5, 0.15], [0.5, 0.15], [0.54, 0.2], [0.46, 0.23], [-0.48, 0.23]], 0.18, armor, x, 0.015), // stänkskärm
         chamferBox(0.04, 0.012, 0.8, teamPanel, x, 0.24, 0, 0.003),
       );
@@ -704,7 +982,7 @@ const MODELS = {
    * och detaljer på taken (ventiler, skorstenar, antenn och lampor).
    */
   landFactory() {
-    const { armor, armorDark, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, teamPanel, glow, hazard, amberGlow } = MATERIALS;
     const parts = [
       chamferBox(4, 0.25, 4, armorDark, 0, 0.125, 0, 0.05), // grund
       // Byggplats med golvribbor och glödande körfält.
@@ -727,17 +1005,27 @@ const MODELS = {
       chamferBox(0.08, 0.08, 0.08, glow, -1.55, 1.1, 1.85, 0.02),
     );
     // Höger block: lägre, med antenn och radarskål.
-    const dish = taper(0.28, 0.05, 0.08, armorDark, 1.55, 2.0, -1.2, 12);
-    dish.rotation.x = -0.5;
     parts.push(
       prism([[-1.95, 0.25], [1.95, 0.25], [1.95, 0.55], [1.55, 0.88], [-0.55, 0.88], [-0.9, 1.5], [-1.95, 1.5]], 0.9, armor, 1.55, 0.04),
       chamferBox(0.03, 0.15, 3.0, teamPanel, 2.01, 0.7, 0, 0.01),
       strut([1.55, 1.5, -1.2], [1.55, 1.85, -1.2], 0.08, armorDark, true),
-      dish,
+      dish(0.32, armor, 1.55, 1.85, -1.2, 0.7),
       strut([1.8, 1.5, -1.6], [1.8, 2.4, -1.6], 0.03, armorDark, true),
       chamferBox(0.06, 0.06, 0.06, glow, 1.8, 2.42, -1.6, 0.01),
       chamferBox(0.08, 0.08, 0.08, glow, 1.55, 0.92, 1.85, 0.02),
     );
+    // Varningsränder på rampen och lampor längs körfältet.
+    for (let i = -4; i <= 4; i++) parts.push(rotated(box(0.09, 0.015, 0.2, hazard, i * 0.23, 0.335, 1.5), 0, 0.5));
+    for (const x of [-1.05, 1.05]) for (const z of [1.45, 1.8]) parts.push(chamferBox(0.09, 0.09, 0.09, amberGlow, x, 0.36, z, 0.02));
+    // Fönsterrader och takluckor på sidoblocken.
+    for (const side of [-1, 1]) {
+      const top = side < 0 ? 1.05 : 0.88;
+      for (const z of [0.35, 0.75, 1.15]) {
+        parts.push(chamferBox(0.5, 0.05, 0.26, armorDark, side * 1.55, top + 0.02, z, 0.015));
+        parts.push(chamferBox(0.36, 0.03, 0.05, glow, side * 1.55, top + 0.05, z, 0.008));
+      }
+      for (const z of [-1.6, -1.2, -0.8]) parts.push(chamferBox(0.03, 0.12, 0.24, glow, side * 2.005, 1.25, z, 0.01));
+    }
     // Hallen baktill med port, lagfärgsrand och rör på baksidan.
     parts.push(
       prism([[-1.95, 0.25], [-0.95, 0.25], [-0.95, 1.55], [-1.25, 1.95], [-1.95, 1.95]], 2.2, armor, 0, 0.04),
@@ -756,6 +1044,7 @@ const MODELS = {
       chamferBox(0.22, 1.05, 0.22, armor, -1.55, 1.58, 0.65, 0.03),
       chamferBox(0.22, 1.27, 0.22, armor, 1.55, 1.47, 0.65, 0.03),
       chamferBox(3.3, 0.22, 0.3, armor, 0, 2.2, 0.65, 0.04),
+      ...[-1.2, -0.9, 0.9, 1.2].map((x) => rotated(box(0.09, 0.012, 0.28, hazard, x, 2.316, 0.65), 0, 0.5)),
       chamferBox(2.6, 0.08, 0.03, teamPanel, 0, 2.2, 0.82, 0.01),
       chamferBox(0.5, 0.26, 0.42, armorDark, 0, 2.0, 0.65, 0.04), // vagn
       strut([0, 1.88, 0.65], [0, 1.25, 0.65], 0.1, armorDark),
@@ -815,6 +1104,7 @@ const MODELS = {
   powerGenerator() {
     const { armor, armorDark, teamPanel, energyGlow } = MATERIALS;
     const parts = [
+      ...padDetails(1.8, 0.25, energyGlow),
       chamferBox(1.8, 0.25, 1.8, armorDark, 0, 0.125, 0, 0.05),
       prism([[-0.7, 0.25], [0.7, 0.25], [0.75, 0.75], [0.48, 1.02], [-0.7, 1.02]], 1.3, armor, 0, 0.04),
       chamferBox(1.1, 0.1, 0.03, teamPanel, 0, 0.42, 0.76, 0.01),
@@ -853,6 +1143,7 @@ const MODELS = {
       return m;
     };
     const parts = [
+      ...padDetails(1.8, 0.2, massGlow),
       chamferBox(1.8, 0.2, 1.8, armorDark, 0, 0.1, 0, 0.05),
       octagon(0.78, 0.86, 0.35, armor, 0.37),
       octagon(0.8, 0.8, 0.08, teamPanel, 0.58),
@@ -879,6 +1170,7 @@ const MODELS = {
   energyStorage() {
     const { armor, armorDark, teamPanel, energyGlow } = MATERIALS;
     const parts = [
+      ...padDetails(1.8, 0.2, energyGlow),
       chamferBox(1.8, 0.2, 1.8, armorDark, 0, 0.1, 0, 0.05),
       chamferBox(1.4, 0.25, 1.4, armor, 0, 0.32, 0, 0.05),
       cylinder(0.55, 1.3, armor, 0, 1.1, 0, 16),
@@ -898,25 +1190,50 @@ const MODELS = {
 
   /** Mur: betongblock med mörk kant upptill. */
   wall() {
-    return mergeByMaterial([
-      chamferBox(0.98, 1.0, 0.98, MATERIALS.concrete, 0, 0.5, 0, 0.05),
-      chamferBox(0.86, 0.2, 0.86, MATERIALS.armorDark, 0, 1.08, 0, 0.04),
-    ]);
+    const { concrete, armorDark, armor, teamPanel, glow } = MATERIALS;
+    const parts = [
+      chamferBox(1.0, 0.26, 1.0, armorDark, 0, 0.13, 0, 0.03),
+      chamferBox(0.88, 0.82, 0.88, concrete, 0, 0.6, 0, 0.05),
+      chamferBox(0.96, 0.16, 0.96, armor, 0, 1.06, 0, 0.04),
+      chamferBox(0.6, 0.08, 0.6, armorDark, 0, 1.16, 0, 0.03),
+      chamferBox(0.16, 0.05, 0.16, glow, 0, 1.21, 0, 0.015),
+    ];
+    // Hörnstolpar och en lagfärgsplåt på varje sida.
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push(chamferBox(0.16, 0.8, 0.16, armor, sx * 0.4, 0.6, sz * 0.4, 0.03));
+    for (const s of [-1, 1]) {
+      parts.push(chamferBox(0.34, 0.14, 0.03, teamPanel, 0, 0.72, s * 0.445, 0.01), chamferBox(0.03, 0.14, 0.34, teamPanel, s * 0.445, 0.72, 0, 0.01));
+    }
+    return mergeByMaterial(parts);
   },
 
   /** DM1 Plasma Cannon: åttkantig sockel och ett kilformat torn ('turret') som vrids mot målet. */
   pointDefense() {
-    const { armor, armorDark, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, teamPanel, glow, amberGlow } = MATERIALS;
     const base = taper(0.42, 0.48, 0.4, armorDark, 0, 0.2, 0, 8);
     base.rotation.y = Math.PI / 8;
     const turret = namedGroup('turret', [
       prism([[-0.3, 0], [0.18, 0], [0.3, 0.14], [0.2, 0.3], [-0.26, 0.3]], 0.42, armor, 0, 0.03),
       chamferBox(0.02, 0.08, 0.3, teamPanel, -0.215, 0.16, -0.04, 0.005),
       chamferBox(0.02, 0.08, 0.3, teamPanel, 0.215, 0.16, -0.04, 0.005),
-      strut([0, 0.2, 0.2], [0, 0.2, 0.62], 0.09, armorDark, true),
-      strut([0, 0.2, 0.62], [0, 0.2, 0.66], 0.07, glow, true),
+      ...gunBarrel([0, 0.2, 0.24], [0, 0.2, 0.86], 0.1, { glow }),
+      ...[0.52, 0.6].map((z) => disc(0.068, 0.03, glow, 0, 0.2, z, 'z', 10)),
+      chamferBox(0.3, 0.02, 0.2, teamPanel, 0, 0.335, -0.06, 0.006),
+      chamferBox(0.09, 0.07, 0.1, armorDark, 0.13, 0.36, -0.14, 0.012), // sensor
+      chamferBox(0.05, 0.03, 0.02, amberGlow, 0.13, 0.365, -0.085, 0.005),
+      chamferBox(0.3, 0.16, 0.08, armorDark, 0, 0.14, -0.33, 0.02),
     ], 0, 0.5, 0);
-    return [...mergeByMaterial([base, taper(0.36, 0.4, 0.1, armor, 0, 0.45, 0, 8)]), turret];
+    // Pansarplåtar runt sockeln.
+    const plates = [0, 1, 2, 3].flatMap((i) => {
+      const a = (i * Math.PI) / 2;
+      const plate = new THREE.Group();
+      plate.rotation.y = a;
+      plate.add(
+        rotated(chamferBox(0.28, 0.3, 0.05, armor, 0, 0.2, 0.445, 0.015), -0.14),
+        rotated(chamferBox(0.14, 0.05, 0.03, teamPanel, 0, 0.24, 0.47, 0.008), -0.14),
+      );
+      return plate;
+    });
+    return [...mergeByMaterial([base, ...plates, taper(0.36, 0.4, 0.1, armor, 0, 0.45, 0, 8)]), turret];
   },
   // ---- UEF T2 och T3: byggnader ----
 
@@ -995,6 +1312,7 @@ const MODELS = {
   powerGeneratorT2() {
     const { armor, armorDark, teamPanel, energyGlow } = MATERIALS;
     const parts = [
+      ...padDetails(2.9, 0.25, energyGlow),
       chamferBox(2.9, 0.25, 2.9, armorDark, 0, 0.125, 0, 0.06),
       rotated(taper(1.05, 1.2, 0.55, armor, 0, 0.52, 0, 8), 0, Math.PI / 8),
       taper(0.85, 1.0, 0.55, armor, 0, 1.07, 0, 24),
@@ -1022,6 +1340,7 @@ const MODELS = {
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 0), massGlow);
     core.position.y = 1.15;
     const parts = [
+      ...padDetails(1.8, 0.2, massGlow),
       chamferBox(1.8, 0.2, 1.8, armorDark, 0, 0.1, 0, 0.05),
       chamferBox(1.3, 0.55, 1.3, armor, 0, 0.47, 0, 0.05),
       chamferBox(1.34, 0.08, 1.34, teamPanel, 0, 0.62, 0, 0.01),
@@ -1042,6 +1361,7 @@ const MODELS = {
   pointDefenseT2() {
     const { armor, armorDark, teamPanel, glow } = MATERIALS;
     const base = [
+      ...padDetails(1.8, 0.2, glow),
       chamferBox(1.8, 0.2, 1.8, armorDark, 0, 0.1, 0, 0.05),
       rotated(taper(0.7, 0.8, 0.6, armorDark, 0, 0.5, 0, 8), 0, Math.PI / 8),
       rotated(taper(0.66, 0.7, 0.08, teamPanel, 0, 0.7, 0, 8), 0, Math.PI / 8),
@@ -1053,9 +1373,7 @@ const MODELS = {
       chamferBox(0.03, 0.12, 0.5, teamPanel, 0.355, 0.22, -0.06, 0.01),
       chamferBox(0.2, 0.1, 0.2, armorDark, 0.18, 0.47, -0.25, 0.02), // sensor
       ...[[-0.15, 0.17], [0.15, 0.17], [0, 0.3]].flatMap(([x, y]) => [
-        strut([x, y, 0.3], [x, y, 1.0], 0.1, armorDark, true),
-        strut([x, y, 0.62], [x, y, 0.72], 0.14, armor, true),
-        strut([x, y, 1.0], [x, y, 1.04], 0.08, glow, true),
+        ...gunBarrel([x, y, 0.3], [x, y, 1.08], 0.1, { glow }),
       ]),
     ], 0, 0.9, 0);
     return [...mergeByMaterial(base), turret];
@@ -1066,8 +1384,9 @@ const MODELS = {
    * ett tungt torn ('turret') med ett långt rör snett uppåt och rekylcylindrar.
    */
   artilleryT2() {
-    const { armor, armorDark, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, teamPanel, glow, amberGlow } = MATERIALS;
     const base = [
+      ...padDetails(1.9, 0.25, amberGlow),
       chamferBox(1.9, 0.25, 1.9, armorDark, 0, 0.125, 0, 0.05),
       rotated(taper(0.75, 0.85, 0.4, armor, 0, 0.45, 0, 8), 0, Math.PI / 8),
       rotated(taper(0.78, 0.78, 0.06, teamPanel, 0, 0.62, 0, 8), 0, Math.PI / 8),
@@ -1080,9 +1399,10 @@ const MODELS = {
       chamferBox(0.84, 0.08, 0.6, teamPanel, 0, 0.42, -0.2, 0.01),
       chamferBox(0.06, 0.4, 0.5, armorDark, -0.44, 0.35, 0.05, 0.01),
       chamferBox(0.06, 0.4, 0.5, armorDark, 0.44, 0.35, 0.05, 0.01),
-      strut([0, 0.4, 0.1], [0, 1.3, 1.5], 0.16, armorDark, true), // rör
+      ...gunBarrel([0, 0.4, 0.1], [0, 1.36, 1.6], 0.17), // rör
       strut([0, 0.45, 0.15], [0, 0.7, 0.55], 0.26, armor, true), // rekylhylsa
-      strut([0, 1.26, 1.44], [0, 1.36, 1.6], 0.22, armorDark, true), // mynningsbroms
+      disc(0.13, 0.96, armorDark, 0, 0.4, 0.08), // tapp
+      chamferBox(0.5, 0.3, 0.2, armorDark, 0, 0.26, -0.6, 0.03), // motvikt
       strut([-0.2, 0.25, -0.2], [-0.14, 0.62, 0.42], 0.06, armor, true),
       strut([0.2, 0.25, -0.2], [0.14, 0.62, 0.42], 0.06, armor, true),
       chamferBox(0.08, 0.06, 0.04, glow, 0.25, 0.5, 0.36, 0.01),
@@ -1099,6 +1419,7 @@ const MODELS = {
     const emitter = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 1), glow);
     emitter.position.y = 2.65;
     const parts = [
+      ...padDetails(2.8, 0.25, glow),
       chamferBox(2.8, 0.25, 2.8, armorDark, 0, 0.125, 0, 0.06),
       rotated(taper(0.7, 0.95, 0.5, armor, 0, 0.5, 0, 8), 0, Math.PI / 8),
       taper(0.32, 0.45, 1.6, armor, 0, 1.55, 0, 12), // pylon
@@ -1128,14 +1449,15 @@ const MODELS = {
    */
   radar() {
     const { armor, armorDark, teamPanel, glow } = MATERIALS;
-    const dish = rotated(taper(0.55, 0.12, 0.12, armor, 0, 1.75, 0.05, 16), -0.35);
     const parts = [
+      ...padDetails(1.6, 0.2, glow),
       chamferBox(1.6, 0.2, 1.6, armorDark, 0, 0.1, 0, 0.05),
       chamferBox(0.9, 0.35, 0.9, armor, 0, 0.37, 0, 0.04),
       chamferBox(0.94, 0.06, 0.94, teamPanel, 0, 0.5, 0, 0.01),
-      dish,
-      strut([0, 1.75, 0.05], [0, 1.9, 0.5], 0.04, armorDark, true),
-      chamferBox(0.08, 0.08, 0.08, glow, 0, 1.92, 0.52, 0.01),
+      dish(0.62, armor, 0, 1.66, 0, 0.55),
+      dish(0.2, armorDark, 0, 1.68, -0.02, 0.55),
+      ...[-1, 1].map((k) => strut([k * 0.4, 1.85, 0.05], [0, 2.1, 0.3], 0.03, armorDark, true)),
+      chamferBox(0.08, 0.08, 0.08, glow, 0, 2.1, 0.3, 0.015),
       cylinder(0.08, 0.1, armorDark, 0, 1.62, 0, 10),
     ];
     for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
@@ -1152,15 +1474,21 @@ const MODELS = {
   radarT2() {
     const { armor, armorDark, teamPanel, glow } = MATERIALS;
     const parts = [
+      ...padDetails(1.8, 0.22, glow),
       chamferBox(1.8, 0.22, 1.8, armorDark, 0, 0.11, 0, 0.05),
       rotated(taper(0.55, 0.7, 0.45, armor, 0, 0.45, 0, 8), 0, Math.PI / 8),
       rotated(taper(0.58, 0.58, 0.07, teamPanel, 0, 0.6, 0, 8), 0, Math.PI / 8),
       taper(0.1, 0.18, 2.0, armorDark, 0, 1.65, 0, 8), // mast
-      rotated(taper(0.8, 0.16, 0.14, armor, 0, 2.6, 0.08, 18), -0.3),
-      rotated(taper(0.45, 0.1, 0.1, armor, 0, 1.75, -0.05, 14), 0.4),
-      strut([0, 2.6, 0.08], [0, 2.8, 0.7], 0.05, armorDark, true),
-      chamferBox(0.1, 0.1, 0.1, glow, 0, 2.82, 0.72, 0.01),
-      chamferBox(0.08, 0.08, 0.08, glow, 0, 2.75, 0, 0.01),
+      dish(0.85, armor, 0, 2.5, 0.02, 0.6),
+      dish(0.3, teamPanel, 0, 2.53, 0.04, 0.6),
+      ...[-1, 1].map((k) => strut([k * 0.55, 2.78, 0.08], [0, 3.1, 0.42], 0.035, armorDark, true)),
+      chamferBox(0.11, 0.11, 0.11, glow, 0, 3.1, 0.42, 0.02),
+      // Två mindre paraboler åt sidorna.
+      ...[-1, 1].flatMap((k) => {
+        const small = dish(0.36, armor, k * 0.3, 1.7, 0, 0);
+        small.rotation.z = -k * 1.1;
+        return [strut([0, 1.6, 0], [k * 0.32, 1.7, 0], 0.07, armorDark), small, chamferBox(0.06, 0.06, 0.06, glow, k * 0.55, 1.82, 0, 0.01)];
+      }),
     ];
     for (let i = 0; i < 4; i++) {
       const a = Math.PI / 4 + i * Math.PI / 2;
@@ -1173,15 +1501,16 @@ const MODELS = {
 
   /** UEF T2 Engineer: T1-ingenjören i större skala med en andra kranarm och tjockare pansar. */
   engineerT2() {
-    const { armor, armorDark, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, teamPanel, glow, hazard } = MATERIALS;
     const extra = mergeByMaterial([
       taper(0.07, 0.09, 0.07, armorDark, -0.12, 0.38, -0.12, 10),
-      strut([-0.12, 0.42, -0.12], [-0.12, 0.66, 0.06], 0.05, armor),
-      strut([-0.12, 0.66, 0.06], [-0.12, 0.56, 0.3], 0.045, armor),
+      strut([-0.12, 0.42, -0.12], [-0.12, 0.66, 0.06], 0.05, hazard),
+      strut([-0.12, 0.66, 0.06], [-0.12, 0.56, 0.3], 0.045, hazard),
       strut([-0.12, 0.56, 0.3], [-0.12, 0.52, 0.35], 0.06, armorDark, true),
       strut([-0.12, 0.52, 0.35], [-0.12, 0.51, 0.36], 0.045, glow, true),
       chamferBox(0.5, 0.03, 0.14, teamPanel, 0, 0.345, 0.2, 0.005),
-      chamferBox(0.46, 0.06, 0.08, armorDark, 0, 0.3, 0.46, 0.01), // plogsköld
+      prism([[0.5, 0.06], [0.56, 0.03], [0.6, 0.14], [0.56, 0.26], [0.5, 0.24]], 0.74, hazard, 0, 0.015), // plogblad
+      ...[-0.2, 0.2].map((x) => strut([x, 0.2, 0.36], [x, 0.15, 0.54], 0.05, armorDark)),
     ]);
     return scaleParts([...MODELS.engineer(), ...extra], 1.18);
   },
@@ -1196,9 +1525,11 @@ const MODELS = {
     for (const side of [-1, 1]) {
       const x = side * 0.45;
       hull.push(
-        prism([[-0.88, 0.13], [-0.78, 0.02], [0.78, 0.02], [0.9, 0.15], [0.8, 0.32], [-0.8, 0.32]], 0.28, tread, x),
-        prism([[-0.86, 0.22], [0.86, 0.22], [0.92, 0.36], [0.82, 0.44], [-0.84, 0.44]], 0.12, armor, side * 0.6, 0.015), // sidokjol
-        chamferBox(0.03, 0.06, 1.3, teamPanel, side * 0.665, 0.33, 0, 0.005),
+        ...track({ x, half: 0.88, h: 0.34, w: 0.28, wheels: 6 }),
+        prism([[-0.84, 0.35], [0.84, 0.35], [0.93, 0.4], [0.8, 0.46], [-0.82, 0.46]], 0.34, armor, x, 0.02), // stänkskärm
+        ...[-0.56, 0, 0.56].map((z) => prism([[z - 0.25, 0.2], [z + 0.25, 0.2], [z + 0.27, 0.3], [z + 0.24, 0.44], [z - 0.24, 0.44], [z - 0.27, 0.3]], 0.05, armor, side * 0.625, 0.012)), // sidokjol i tre plåtar
+        ...[-0.56, 0, 0.56].map((z) => chamferBox(0.02, 0.06, 0.34, teamPanel, side * 0.655, 0.34, z, 0.005)),
+        strut([side * 0.22, 0.46, -0.84], [side * 0.22, 0.48, -0.98], 0.1, armorDark, true), // avgasrör
       );
     }
     hull.push(
@@ -1208,8 +1539,7 @@ const MODELS = {
     );
     for (const x of [-0.24, 0.24]) hull.push(chamferBox(0.08, 0.05, 0.03, glow, x, 0.36, 0.88, 0.01));
     const barrels = [-0.09, 0.09].flatMap((x) => [
-      rotated(cylinder(0.045, 0.85, armor, x, 0.13, 0.78, 10), Math.PI / 2),
-      chamferBox(0.08, 0.07, 0.1, armorDark, x, 0.13, 1.2, 0.01),
+      ...gunBarrel([x, 0.13, 0.44], [x, 0.13, 1.28], 0.075),
     ]);
     const turret = namedGroup('turret', [
       prism([[-0.38, 0], [0.3, 0], [0.42, 0.13], [0.3, 0.25], [-0.3, 0.25], [-0.42, 0.14]], 0.52, armor, 0, 0.03),
@@ -1219,6 +1549,9 @@ const MODELS = {
       chamferBox(0.09, 0.09, 0.1, armorDark, -0.14, 0.3, -0.2, 0.01),
       chamferBox(0.05, 0.03, 0.02, glow, -0.14, 0.31, -0.145, 0.005),
       ...barrels,
+      prism([[-0.56, 0.06], [-0.4, 0.02], [-0.4, 0.24], [-0.56, 0.2]], 0.42, armorDark, 0, 0.02), // packkorg
+      cylinder(0.09, 0.05, armorDark, 0.13, 0.27, -0.08, 10), // lucka
+      ...[-0.21, 0.21].flatMap((x) => [0, 1, 2].map((k) => strut([x, 0.23, 0.02 + k * 0.06], [x * 1.25, 0.3, 0.07 + k * 0.06], 0.04, armorDark, true))),
     ], 0, 0.55, -0.06);
     return [...mergeByMaterial(hull), turret];
   },
@@ -1228,12 +1561,14 @@ const MODELS = {
    * som bär en gatlingkanon på höger arm och en granatkastare på vänster.
    */
   mongoose() {
-    const { armor, armorDark, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, teamPanel, glow, amberGlow } = MATERIALS;
     const HIP_Y = 0.6;
     const leg = (name, x) => namedGroup(name, [
       chamferBox(0.14, 0.14, 0.16, armorDark, 0, 0, 0, 0.02),
       prism([[-0.08, -0.02], [0.1, -0.02], [0.12, -0.28], [-0.06, -0.3]], 0.16, armor, 0, 0.02),
-      prism([[-0.06, -0.3], [0.1, -0.3], [0.06, -0.52], [-0.08, -0.52]], 0.15, armor, 0, 0.02),
+      disc(0.06, 0.18, armorDark, 0, -0.29, 0.02),
+      prism([[0.04, -0.21], [0.13, -0.24], [0.13, -0.34], [0.05, -0.36]], 0.13, teamPanel, 0, 0.012), // knäskydd
+      prism([[-0.09, -0.31], [0.08, -0.31], [0.07, -0.52], [-0.08, -0.52]], 0.15, armor, 0, 0.02),
       prism([[-0.11, -0.6], [0.18, -0.6], [0.19, -0.56], [0.08, -0.51], [-0.09, -0.51]], 0.18, armorDark, 0, 0.01),
     ], x, HIP_Y, 0);
     const gatling = [];
@@ -1248,17 +1583,24 @@ const MODELS = {
       prism([[-0.16, 0.1], [0.13, 0.1], [0.19, 0.24], [0.15, 0.44], [-0.16, 0.44]], 0.4, armor, 0, 0.025),
       chamferBox(0.22, 0.02, 0.2, teamPanel, 0, 0.45, 0, 0.005),
       prism([[-0.06, 0.44], [0.1, 0.44], [0.13, 0.5], [0.08, 0.56], [-0.06, 0.55]], 0.14, armor, 0, 0.01),
-      chamferBox(0.08, 0.015, 0.01, glow, 0, 0.5, 0.135, 0.002),
+      rotated(chamferBox(0.11, 0.03, 0.02, amberGlow, 0, 0.512, 0.118, 0.005), -0.45),
       // Höger: gatlingkanon med trumma.
-      chamferBox(0.14, 0.14, 0.18, armor, 0.27, 0.36, 0, 0.02),
+      ...[-1, 1].flatMap((side) => {
+        const plate = prism([[-0.14, -0.07], [0.14, -0.07], [0.16, 0.02], [0.09, 0.09], [-0.09, 0.09], [-0.16, 0.02]], 0.16, armor, 0, 0.02);
+        plate.position.set(side * 0.28, 0.38, 0);
+        plate.rotation.z = -side * 0.18;
+        return [plate, rotated(chamferBox(0.12, 0.02, 0.14, teamPanel, side * 0.295, 0.485, 0, 0.006), 0, 0, -side * 0.18)];
+      }),
       chamferBox(0.15, 0.15, 0.24, armorDark, 0.28, 0.12, 0.08, 0.02),
       rotated(cylinder(0.06, 0.05, armor, 0.28, 0.12, 0.2, 10), Math.PI / 2),
       ...gatling,
       // Vänster: granatkastare.
-      chamferBox(0.14, 0.14, 0.18, armor, -0.27, 0.36, 0, 0.02),
       chamferBox(0.13, 0.13, 0.26, armor, -0.28, 0.14, 0.06, 0.02),
       chamferBox(0.02, 0.07, 0.22, teamPanel, -0.35, 0.14, 0.06, 0.004),
-      strut([-0.28, 0.14, 0.18], [-0.28, 0.16, 0.36], 0.07, armorDark, true),
+      ...gunBarrel([-0.28, 0.14, 0.16], [-0.28, 0.16, 0.4], 0.075),
+      chamferBox(0.28, 0.24, 0.1, armorDark, 0, 0.3, -0.21, 0.02), // ryggsäck
+      ...[-0.08, 0.08].map((x) => strut([x, 0.38, -0.21], [x, 0.5, -0.28], 0.06, armorDark, true)),
+      chamferBox(0.14, 0.07, 0.02, glow, 0, 0.27, 0.175, 0.006),
     ], 0, HIP_Y, 0);
     return [leg('legR', -0.12), leg('legL', 0.12), upper];
   },
@@ -1276,17 +1618,25 @@ const MODELS = {
     ];
     for (const side of [-1, 1]) {
       hull.push(
-        prism([[-0.82, 0.14], [0.78, 0.14], [0.9, 0.24], [0.8, 0.36], [-0.78, 0.36], [-0.86, 0.26]], 0.22, armor, side * 0.43, 0.02),
+        prism([[-0.82, 0.14], [0.78, 0.14], [0.9, 0.24], [0.8, 0.36], [-0.78, 0.36], [-0.86, 0.26]], 0.26, armor, side * 0.42, 0.02),
         chamferBox(0.03, 0.04, 1.3, teamPanel, side * 0.545, 0.3, 0, 0.005),
       );
-      for (const z of [-0.5, 0.5]) hull.push(taper(0.1, 0.14, 0.06, glow, side * 0.43, 0.11, z, 10));
+      hull.push(
+        chamferBox(0.2, 0.08, 1.4, armorDark, side * 0.42, 0.12, 0, 0.03), // luftkjol
+        chamferBox(0.21, 0.02, 1.2, glow, side * 0.42, 0.075, 0, 0.006),
+        // Drivfläkt i en ring baktill.
+        rotated(new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.03, 6, 14), armorDark), 0, 0, 0).translateX(side * 0.3).translateY(0.6).translateZ(-0.74),
+        ...[0, 1, 2].map((i) => rotated(box(0.28, 0.035, 0.012, armor, side * 0.3, 0.6, -0.74), 0, 0, (i * Math.PI) / 3)),
+        chamferBox(0.05, 0.14, 0.08, armorDark, side * 0.3, 0.47, -0.74, 0.01),
+      );
     }
     const turret = namedGroup('turret', [
       prism([[-0.3, 0], [0.22, 0], [0.32, 0.1], [0.22, 0.19], [-0.24, 0.19], [-0.32, 0.1]], 0.44, armor, 0, 0.03),
       chamferBox(0.46, 0.03, 0.2, teamPanel, 0, 0.19, -0.08, 0.005),
       chamferBox(0.16, 0.12, 0.1, armorDark, 0, 0.1, 0.32),
-      rotated(cylinder(0.06, 0.5, armorDark, 0, 0.1, 0.58, 10), Math.PI / 2),
-      rotated(cylinder(0.075, 0.08, armor, 0, 0.1, 0.8, 10), Math.PI / 2),
+      ...gunBarrel([0, 0.1, 0.34], [0, 0.1, 0.92], 0.095),
+      chamferBox(0.08, 0.06, 0.1, armorDark, 0.12, 0.24, -0.08, 0.012),
+      chamferBox(0.05, 0.03, 0.02, glow, 0.12, 0.245, -0.025, 0.005),
     ], 0, 0.46, -0.05);
     return [...mergeByMaterial(hull), turret];
   },
@@ -1296,25 +1646,42 @@ const MODELS = {
    * uppfälld missillåda med sex rör baktill.
    */
   flapjack() {
-    const { armor, armorDark, tread, teamPanel, glow } = MATERIALS;
+    const { armor, armorDark, tread, teamPanel, glow, hazard } = MATERIALS;
     const parts = [
       chamferBox(0.56, 0.1, 1.25, armorDark, 0, 0.24, 0, 0.02),
       prism([[0.3, 0.29], [0.58, 0.29], [0.66, 0.38], [0.56, 0.54], [0.3, 0.54]], 0.48, armor, 0, 0.025),
       rotated(chamferBox(0.38, 0.02, 0.09, glow, 0, 0.46, 0.615, 0.004), 0.95),
       chamferBox(0.5, 0.06, 0.7, armor, 0, 0.32, -0.18, 0.01),
       chamferBox(0.52, 0.02, 0.08, teamPanel, 0, 0.36, 0.2, 0.005),
-      // Missillådan, uppfälld snett mot himlen.
-      rotated(chamferBox(0.46, 0.3, 0.7, armor, 0, 0.62, -0.2, 0.03), -0.5),
-      rotated(chamferBox(0.48, 0.04, 0.5, teamPanel, 0, 0.79, -0.27, 0.01), -0.5),
       strut([0, 0.34, -0.45], [0, 0.55, -0.32], 0.08, armorDark, true),
     ];
-    for (const [x, y] of [[-0.14, 0.62], [0, 0.62], [0.14, 0.62], [-0.14, 0.52], [0, 0.52], [0.14, 0.52]]) {
-      parts.push(rotated(cylinder(0.05, 0.03, armorDark, x, y + 0.08, 0.13, 8), Math.PI / 2 - 0.5));
+    // Missillådan, uppfälld snett mot himlen, med sex rör där missilernas nosar syns.
+    const launcher = new THREE.Group();
+    launcher.position.set(0, 0.64, -0.2);
+    launcher.rotation.x = -0.5;
+    launcher.add(
+      chamferBox(0.5, 0.32, 0.7, armor, 0, 0, 0, 0.03),
+      chamferBox(0.52, 0.05, 0.3, teamPanel, 0, 0.145, -0.08, 0.01),
+      chamferBox(0.46, 0.28, 0.03, armorDark, 0, 0, 0.35, 0.01),
+      chamferBox(0.4, 0.22, 0.05, armorDark, 0, 0, -0.36, 0.015),
+    );
+    for (const x of [-0.15, 0, 0.15]) {
+      for (const y of [-0.07, 0.07]) {
+        const nose = rotated(new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.1, 8), hazard), Math.PI / 2);
+        nose.position.set(x, y, 0.42);
+        launcher.add(disc(0.06, 0.04, armor, x, y, 0.365, 'z', 10), disc(0.045, 0.05, armorDark, x, y, 0.367, 'z', 10), nose);
+      }
     }
+    parts.push(
+      launcher,
+      ...[-0.18, 0.18].map((x) => chamferBox(0.09, 0.05, 0.03, glow, x, 0.35, 0.655, 0.01)), // strålkastare
+      chamferBox(0.32, 0.03, 0.14, teamPanel, 0, 0.555, 0.42, 0.006), // hyttak
+      chamferBox(0.52, 0.06, 0.05, armorDark, 0, 0.25, 0.67, 0.012),
+      ...[-0.17, 0.17].map((x) => strut([x, 0.35, 0.1], [x, 0.56, 0.02], 0.05, armor, true)), // lyftcylindrar
+    );
     for (const side of [-1, 1]) {
       for (const z of [-0.45, -0.1, 0.4]) {
-        parts.push(rotated(cylinder(0.15, 0.12, tread, side * 0.3, 0.15, z, 12), 0, 0, Math.PI / 2));
-        parts.push(rotated(cylinder(0.07, 0.13, armorDark, side * 0.305, 0.15, z, 8), 0, 0, Math.PI / 2));
+        parts.push(...roadWheel(0.155, 0.13, side * 0.31, 0.155, z));
       }
       parts.push(prism([[-0.62, 0.26], [0.6, 0.26], [0.54, 0.32], [-0.56, 0.32]], 0.1, armor, side * 0.31, 0.01));
     }
@@ -1330,7 +1697,7 @@ const MODELS = {
     ];
     for (const side of [-1, 1]) {
       parts.push(
-        prism([[-0.6, 0.09], [-0.52, 0.01], [0.52, 0.01], [0.62, 0.09], [0.55, 0.24], [-0.55, 0.24]], 0.2, tread, side * 0.36),
+        ...track({ x: side * 0.36, half: 0.6, h: 0.24, w: 0.2, wheels: 5 }),
         prism([[-0.58, 0.22], [0.58, 0.22], [0.62, 0.28], [0.54, 0.31], [-0.56, 0.31]], 0.22, armor, side * 0.37, 0.015),
         chamferBox(0.05, 0.015, 0.8, teamPanel, side * 0.42, 0.32, 0, 0.004),
       );
@@ -1340,11 +1707,12 @@ const MODELS = {
       chamferBox(0.44, 0.28, 0.4, armor, 0, 0.26, 0, 0.04),
       chamferBox(0.46, 0.03, 0.26, teamPanel, 0, 0.41, -0.04, 0.005),
       ...[-0.14, 0.14].flatMap((x) => [
-        strut([x, 0.3, 0.08], [x, 0.8, 0.45], 0.1, armorDark, true),
-        strut([x, 0.32, 0.1], [x, 0.48, 0.22], 0.14, armor, true),
-        strut([x, 0.78, 0.43], [x, 0.84, 0.48], 0.13, armorDark, true),
+        ...gunBarrel([x, 0.3, 0.08], [x, 0.86, 0.5], 0.09),
+        disc(0.1, 0.1, armorDark, x * 1.9, 0.26, -0.06), // ammunitionstrumma
       ]),
       chamferBox(0.06, 0.04, 0.03, glow, 0, 0.36, 0.2, 0.01),
+      strut([0, 0.4, -0.14], [0, 0.54, -0.16], 0.03, armorDark, true),
+      dish(0.11, armor, 0, 0.54, -0.16, 0.8),
     ], 0, 0.42, -0.05);
     return [...mergeByMaterial(parts), turret];
   },
@@ -1357,6 +1725,7 @@ const MODELS = {
     const ring = rotated(new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.025, 6, 20), armorDark), Math.PI / 2);
     ring.position.set(0, 0.95, -0.05);
     const parts = [
+      rotated(chamferBox(0.26, 0.02, 0.08, glow, 0, 0.32, 0.45, 0.005), 0.75), // vindruta
       prism([[-0.45, 0.18], [0.35, 0.18], [0.5, 0.26], [0.4, 0.36], [-0.4, 0.38]], 0.46, armor, 0, 0.025),
       chamferBox(0.42, 0.02, 0.3, teamPanel, 0, 0.385, -0.05, 0.005),
       taper(0.14, 0.2, 0.12, armorDark, 0, 0.44, -0.05, 10),
@@ -1366,7 +1735,13 @@ const MODELS = {
     ];
     for (const side of [-1, 1]) {
       parts.push(prism([[-0.48, 0.1], [0.42, 0.1], [0.5, 0.18], [0.42, 0.28], [-0.44, 0.28]], 0.14, armorDark, side * 0.3, 0.015));
-      for (const z of [-0.3, 0.3]) parts.push(taper(0.06, 0.09, 0.04, glow, side * 0.3, 0.08, z, 8));
+      parts.push(
+        chamferBox(0.13, 0.03, 0.7, glow, side * 0.3, 0.085, 0, 0.008),
+        chamferBox(0.03, 0.03, 0.5, teamPanel, side * 0.375, 0.2, 0, 0.006),
+        // Två klor som håller emittern.
+        strut([side * 0.08, 0.5, -0.05], [side * 0.24, 0.78, -0.05], 0.05, armor),
+        strut([side * 0.24, 0.78, -0.05], [side * 0.2, 1.06, -0.05], 0.04, armor),
+      );
     }
     return mergeByMaterial(parts);
   },
@@ -1389,15 +1764,17 @@ const MODELS = {
       plate.position.set(side * 0.4, 0.42, 0);
       plate.rotation.z = side * 0.45;
       hull.push(
-        prism([[-0.9, 0.1], [-0.8, 0.0], [0.8, 0.0], [0.92, 0.12], [0.82, 0.28], [-0.82, 0.28]], 0.26, cybranDark, side * 0.47),
+        ...track({ x: side * 0.46, half: 0.9, h: 0.3, w: 0.26, wheels: 5, belt: cybranDark, wheel: cybran, hub: enemyPanel }),
+        prism([[-0.92, 0.28], [0.8, 0.28], [1.02, 0.3], [0.78, 0.4], [-0.86, 0.4]], 0.24, cybran, side * 0.45, 0.02), // stänkskärm med spets
         plate,
       );
     }
     const turret = namedGroup('turret', [
-      prism([[-0.4, 0], [0.22, 0], [0.38, 0.1], [0.2, 0.24], [-0.36, 0.22]], 0.5, cybranDark, 0, 0.03),
+      prism([[-0.4, 0], [0.22, 0], [0.38, 0.1], [0.2, 0.24], [-0.36, 0.22]], 0.5, cybran, 0, 0.03),
+      ...[-1, 1].map((side) => prism([[-0.52, 0.06], [0.1, 0.04], [0.02, 0.17], [-0.6, 0.2]], 0.04, enemyPanel, side * 0.27, 0.01)), // vingplåtar
       chamferBox(0.04, 0.03, 0.4, enemyGlow, 0, 0.25, -0.1, 0.01),
       strut([0, 0.11, 0.3], [0, 0.11, 1.05], 0.08, cybran, true),
-      strut([0, 0.11, 0.55], [0, 0.11, 0.75], 0.13, cybranDark, true),
+      ...[0.42, 0.55, 0.68].map((z) => disc(0.075, 0.06, cybranDark, 0, 0.11, z, 'z', 8)),
       strut([0, 0.11, 1.05], [0, 0.11, 1.09], 0.07, enemyGlow, true),
     ], 0, 0.5, -0.08);
     return [...mergeByMaterial(hull), turret];
@@ -1409,13 +1786,17 @@ const MODELS = {
     const parts = [
       prism([[-0.4, 0.55], [0.22, 0.5], [0.42, 0.6], [0.32, 0.74], [-0.1, 0.82], [-0.42, 0.76]], 0.42, cybran, 0, 0.03),
       prism([[0.3, 0.56], [0.52, 0.58], [0.54, 0.66], [0.38, 0.72]], 0.22, cybranDark, 0, 0.02),
-      ...[-0.06, 0, 0.06].map((x) => chamferBox(0.03, 0.03, 0.02, enemyGlow, x, 0.64, 0.53, 0.005)),
+      ...[-0.06, 0, 0.06].map((x) => chamferBox(0.03, 0.03, 0.02, enemyGlow, x, 0.625, 0.55, 0.006)),
       // Raketpaketet: en låda med nio rör riktade framåt-uppåt.
       rotated(chamferBox(0.46, 0.34, 0.4, cybranDark, 0, 1.02, -0.22, 0.03), -0.35),
       rotated(chamferBox(0.48, 0.04, 0.3, enemyPanel, 0, 1.2, -0.28, 0.01), -0.35),
     ];
     for (const x of [-0.13, 0, 0.13]) {
-      for (const y of [0.94, 1.06]) parts.push(chamferBox(0.07, 0.07, 0.04, enemyGlow, x, y + 0.08, -0.02, 0.01));
+      for (const y of [0.94, 1.06]) {
+        const z = y > 1 ? -0.06 : -0.015;
+        parts.push(rotated(disc(0.06, 0.05, cybran, x, y + 0.06, z, 'z', 8), Math.PI / 2 - 0.35));
+        parts.push(rotated(disc(0.04, 0.07, enemyGlow, x, y + 0.06, z, 'z', 8), Math.PI / 2 - 0.35));
+      }
     }
     const legs = insectLegs([[-0.18, 0.2], [0.18, 0.2], [-0.18, -0.24], [0.18, -0.24]], { hipY: 0.58, reach: 0.62, kneeY: 0.86, t: 0.07 });
     return [...mergeByMaterial(parts), ...legs];
@@ -1434,7 +1815,12 @@ const MODELS = {
       // Raketkastare till vänster, elektronkanon till höger.
       chamferBox(0.22, 0.2, 0.36, cybranDark, -0.28, 0.82, 0.35, 0.03),
       chamferBox(0.16, 0.03, 0.03, enemyGlow, -0.28, 0.82, 0.54, 0.005),
-      strut([0.24, 0.72, 0.4], [0.24, 0.72, 0.9], 0.09, cybranDark, true),
+      ...gunBarrel([0.24, 0.72, 0.4], [0.24, 0.72, 0.92], 0.09, { barrel: cybranDark, sleeve: cybran }),
+      // Huvud med tre ögon och en ryggkam.
+      prism([[0.55, 0.52], [0.82, 0.55], [0.84, 0.64], [0.6, 0.74]], 0.24, cybranDark, 0, 0.02),
+      ...[-0.07, 0, 0.07].map((x) => chamferBox(0.035, 0.035, 0.02, enemyGlow, x, 0.6, 0.85, 0.006)),
+      ...[-0.36, -0.12, 0.12].map((z) => prism([[z - 0.12, 0.84], [z + 0.08, 0.84], [z - 0.1, 0.98]], 0.05, enemyPanel, 0.14, 0.01)),
+      ...[-0.36, -0.12, 0.12].map((z) => prism([[z - 0.12, 0.84], [z + 0.08, 0.84], [z - 0.1, 0.98]], 0.05, enemyPanel, -0.14, 0.01)),
       strut([0.24, 0.72, 0.9], [0.24, 0.72, 0.94], 0.07, enemyGlow, true),
     ];
     for (const side of [-1, 1]) {
@@ -1453,12 +1839,17 @@ const MODELS = {
     const parts = [
       prism([[-0.7, 0.48], [0.4, 0.46], [0.62, 0.56], [0.48, 0.7], [-0.6, 0.74]], 0.55, cybran, 0, 0.03),
       chamferBox(0.6, 0.04, 0.5, enemyPanel, 0, 0.75, -0.1, 0.01),
-      ...[-0.06, 0.06].map((x) => chamferBox(0.04, 0.03, 0.02, enemyGlow, x, 0.58, 0.6, 0.005)),
+      prism([[0.45, 0.48], [0.74, 0.5], [0.76, 0.58], [0.5, 0.68]], 0.26, cybranDark, 0, 0.02), // huvud
+      ...[-0.06, 0.06].map((x) => chamferBox(0.04, 0.03, 0.02, enemyGlow, x, 0.55, 0.77, 0.006)),
       // Missilramp: två missiler i en ram, snett uppåt.
       strut([0, 0.75, -0.4], [0, 1.0, -0.1], 0.08, cybranDark, true),
       ...[-0.12, 0.12].flatMap((x) => [
-        strut([x, 0.82, -0.55], [x, 1.25, 0.2], 0.1, cybranDark, true),
-        strut([x, 1.25, 0.2], [x, 1.31, 0.3], 0.07, enemyGlow, true),
+        strut([x, 0.8, -0.58], [x, 1.18, 0.08], 0.05, cybranDark), // skena
+        strut([x, 0.88, -0.56], [x, 1.26, 0.1], 0.11, cybran, true), // missil
+        strut([x, 1.26, 0.1], [x, 1.34, 0.24], 0.075, enemyPanel, true),
+        strut([x, 1.34, 0.24], [x, 1.37, 0.29], 0.04, enemyGlow, true),
+        strut([x, 0.88, -0.56], [x, 0.86, -0.6], 0.08, enemyGlow, true),
+        rotated(chamferBox(0.24, 0.015, 0.12, cybranDark, x, 0.92, -0.49, 0.004), -0.52), // fenor
       ]),
     ];
     const legs = insectLegs([[-0.24, 0.26], [0.24, 0.26], [-0.24, -0.34], [0.24, -0.34]], { hipY: 0.55, reach: 0.66, kneeY: 0.84, t: 0.075 });
@@ -1476,17 +1867,17 @@ export function applySurfaceDetail(renderer) {
   const uef = createPanelTextures({ seed: 7 });
   const cybran = createPanelTextures({ seed: 13, cut: true });
   const detail = {
-    armor: uef, armorDark: uef, teamPanel: uef, concrete: uef, tread: uef,
+    armor: uef, armorDark: uef, teamPanel: uef, concrete: uef, tread: uef, ceramic: uef, hazard: uef,
     cybran, cybranDark: cybran, enemyPanel: cybran,
   };
   for (const [name, material] of Object.entries(MATERIALS)) {
     material.envMap = environment;
-    material.envMapIntensity = 0.55;
+    material.envMapIntensity = 0.7;
     const textures = detail[name];
     if (textures) {
       material.map = textures.map;
       material.bumpMap = textures.bump;
-      material.bumpScale = 1.5;
+      material.bumpScale = 1.2;
     }
     material.needsUpdate = true;
   }
@@ -1524,6 +1915,7 @@ export function createModel(type) {
   const group = new THREE.Group();
   group.add(...MODELS[type]());
   group.scale.setScalar(MODEL_SCALE[type] ?? 1);
+  group.traverse((o) => { o.castShadow = o.receiveShadow = Boolean(o.isMesh); });
   return group;
 }
 
@@ -1544,6 +1936,8 @@ export function setGhostState(ghost, state) {
   if (ghost.userData.ghostState === state) return;
   ghost.userData.ghostState = state;
   ghost.traverse((o) => {
-    if (o.isMesh) o.material = ghostMaterials[state];
+    if (!o.isMesh) return;
+    o.material = ghostMaterials[state];
+    o.castShadow = false;
   });
 }

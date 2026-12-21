@@ -54,14 +54,18 @@ const ICONS = {
     <path d="M24 17l12-6v4l-11 6z" fill="${TEAM}" ${LINE}/>
     <circle cx="20" cy="20" r="2.5" fill="${RED}"/>`),
 
-  // ACU:n: bred robot med kanonarm och byggarm.
+  // ACU:n: bredaxlad gångare med reaktorkärna, spolkanon och byggklo.
   acu: svg(`
-    <rect x="12" y="8" width="16" height="15" rx="3" fill="${TEAM}" ${LINE}/>
-    <rect x="16" y="11" width="8" height="4" fill="#67e8f9"/>
-    <path d="M12 12H6v10h6M28 12h6v10h-6" fill="${DARK}" ${LINE}/>
-    <path d="M6 22v6M34 22v7" stroke="${DARK}" stroke-width="3"/>
-    <circle cx="34" cy="31" r="2" fill="${ENERGY}"/>
-    <path d="M15 23l-3 12M25 23l3 12" stroke="${DARK}" stroke-width="4" stroke-linecap="round"/>`),
+    <path d="M14 7l-2-5M26 7l2-5" stroke="${ENERGY}" stroke-width="3"/>
+    <path d="M15 23l-4 5 4 4-2 5M25 23l4 5-4 4 2 5" fill="none" stroke="#d8d2c4" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M13 9h14l3 7-5 8H15l-5-8z" fill="#d8d2c4" ${LINE}/>
+    <path d="M4 9l8-3 1 9-8 2zM36 9l-8-3-1 9 8 2z" fill="${TEAM}" ${LINE}/>
+    <path d="M7 17v12M33 17v7" stroke="${DARK}" stroke-width="4"/>
+    <path d="M7 22v8" stroke="#67e8f9" stroke-width="2"/>
+    <path d="M33 24l-3 5M33 24l3 5" stroke="#d8d2c4" stroke-width="2"/>
+    <path d="M16 5h8l1 4H15z" fill="#d8d2c4" ${LINE}/>
+    <rect x="17" y="6.5" width="6" height="1.8" fill="#ff8a14"/>
+    <circle cx="20" cy="16.5" r="3" fill="#67e8f9" ${LINE}/>`),
 
   // Enheter från fabriken
   // Ingenjörsfordon med byggarm.

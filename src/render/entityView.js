@@ -3,7 +3,7 @@ import { getHeight } from '../sim/terrain.js';
 import { createIcon, getIconTexture } from './icons.js';
 import { INTEL } from '../sim/intel.js';
 import { isIdleBuilder, isIdleFactory, getDef, weaponOf } from '../sim/entities.js';
-import { createModel, createGhost, WRECK_MATERIAL, BUILD_WIRE_MATERIAL } from './models.js';
+import { createModel, createGhost, WRECK_MATERIAL, BUILD_WIRE_MATERIAL, BUILD_EMITTERS, poseBiped } from './models.js';
 import { createInstancedBatch } from './instancedUnits.js';
 
 /** Markeringsring, platt på marken. */
@@ -127,10 +127,7 @@ function animateWalk(walk, x, z, frameSeconds) {
   const moving = dist / frameSeconds > 0.3;
   walk.amp += ((moving ? 1 : 0) - walk.amp) * Math.min(1, frameSeconds * 8);
   walk.phase += dist * 4.2;
-  const swing = Math.sin(walk.phase) * 0.5 * walk.amp;
-  walk.legL.rotation.x = swing;
-  walk.legR.rotation.x = -swing;
-  if (walk.body) walk.body.position.y = walk.bodyY + Math.abs(Math.cos(walk.phase)) * 0.05 * walk.amp;
+  poseBiped(walk.parts, walk.phase, walk.amp);
 }
 
 /**
@@ -361,7 +358,10 @@ export function createEntityView(terrain) {
     let wire = null;
     if (entity.kind === 'structure' && !entity.built) {
       wire = createModel(entity.type);
-      wire.traverse((o) => { if (o.isMesh) o.material = BUILD_WIRE_MATERIAL; });
+      wire.traverse((o) => { if (!o.isMesh) return;
+        o.material = BUILD_WIRE_MATERIAL;
+        o.castShadow = false;
+      });
       overlay.add(wire);
     }
     // Markering för sysslolösa byggare (syns även utzoomat).
@@ -369,9 +369,8 @@ export function createEntityView(terrain) {
     idleIcon.scale.multiplyScalar(0.7);
     idleIcon.visible = false;
     overlay.add(idleIcon);
-    const legL = mesh.getObjectByName('legL');
-    const legR = mesh.getObjectByName('legR');
-    const walk = legL && legR ? { legL, legR, body: mesh.getObjectByName('torso'), bodyY: mesh.getObjectByName('torso')?.position.y ?? 0, phase: 0, amp: 0, x: null, z: null } : null;
+    const parts = mesh.userData.movable;
+    const walk = parts?.legL ? { parts, phase: 0, amp: 0, x: null, z: null } : null;
     views.set(entity.id, { type: entity.type, mesh, icon, ring, top, idleIcon, wire, walk, turret: mesh.getObjectByName('turret') });
   }
 
@@ -469,6 +468,7 @@ export function createEntityView(terrain) {
     }
   }
 
+  const emitter = new THREE.Vector3();
   function updateBeams(world, frameSeconds) {
     beams.begin();
     nanoTime += frameSeconds;
@@ -478,10 +478,8 @@ export function createEntityView(terrain) {
       const v = views.get(e.id);
       const to = drawnPos(e.buildJob.targetId);
       if (!v || !to) continue;
-      const from = v.mesh.position;
-      const x0 = from.x;
-      const y0 = from.y + v.top * 0.8;
-      const z0 = from.z;
+      emitter.fromArray(BUILD_EMITTERS[e.type] ?? [0, v.top * 0.8, 0]).applyEuler(v.mesh.rotation).add(v.mesh.position);
+      const { x: x0, y: y0, z: z0 } = emitter;
       const x1 = to.x;
       const y1 = to.y + to.top * 0.5;
       const z1 = to.z;

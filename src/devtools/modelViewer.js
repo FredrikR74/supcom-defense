@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { createModel, applySurfaceDetail, poseLeg } from '../render/models.js';
+import { createModel, applySurfaceDetail, poseLeg, poseBiped } from '../render/models.js';
+import { createLighting } from '../render/lighting.js';
 
 /**
  * Modellvisare för utveckling (/models.html): en modell i taget på en platta,
@@ -19,15 +20,13 @@ document.body.appendChild(renderer.domElement);
 applySurfaceDetail(renderer);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0f14);
-scene.add(new THREE.HemisphereLight(0xdde8ff, 0x2a2418, 0.6));
-const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
-sun.position.set(-100, 60, -40);
-scene.add(sun);
+scene.background = new THREE.Color(0x1a222c);
+createLighting(scene, renderer).follow(new THREE.Vector3(), 6);
 const ground = new THREE.Mesh(
   new THREE.CircleGeometry(6, 48).rotateX(-Math.PI / 2),
-  new THREE.MeshStandardMaterial({ color: 0x5b5544, roughness: 1 }),
+  new THREE.MeshStandardMaterial({ color: 0x6b6a4a, roughness: 1 }),
 );
+ground.receiveShadow = true;
 scene.add(ground);
 
 const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 200);
@@ -81,19 +80,16 @@ show(TYPES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'acu');
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
-  const legL = model.getObjectByName('legL');
-  const legR = model.getObjectByName('legR');
-  if (legL && legR) {
+  const parts = Object.fromEntries(model.children.filter((o) => o.name).map((o) => [o.name, o]));
+  if (parts.legL) {
     if (walking) phase += dt * 3 * 4.2; // ACU:ns fart 3 och samma stegtakt som i spelet
-    const swing = walking ? Math.sin(phase) * 0.5 : 0;
-    legL.rotation.x = swing;
-    legR.rotation.x = -swing;
+    poseBiped(parts, phase, walking ? 1 : 0);
   }
   for (let i = 0; i < 4; i++) {
     const leg = model.getObjectByName(`leg${i}`);
     if (leg) poseLeg(leg, phase, walking ? 1 : 0);
   }
-  if (walking && !legL) phase += dt * 3.6 * 7; // Cybran: samma stegtakt som i spelet
+  if (walking && !parts.legL) phase += dt * 3.6 * 7; // Cybran: samma stegtakt som i spelet
   controls.update();
   renderer.render(scene, camera);
 });
