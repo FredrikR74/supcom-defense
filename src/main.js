@@ -70,10 +70,10 @@ function startGame({ map, difficulty }) {
 
   const gpuWarning = $('gpu-warning');
   gpuWarning.hidden = !view.gpu.software;
-  // Windows reservdrivrutin: då saknas en fungerande drivrutin, och webbläsarens inställning hjälper inte.
+  // Windows reservdrivrutin: oftast har webbläsaren tappat kontakten med grafikkortet, och då räcker en omstart.
   if (/basic render/i.test(view.gpu.name)) {
-    gpuWarning.querySelector('span').textContent = 'Windows is not using your graphics card (Microsoft Basic Render Driver), so the game will be slow. ' +
-      'Install or enable the graphics driver from Intel, AMD or NVIDIA and restart. Remote desktop and virtual machines can also cause this.';
+    gpuWarning.querySelector('span').textContent = 'The browser has lost contact with your graphics card, so the game will be slow. ' +
+      'Restart the whole browser (in Chrome: open chrome://restart). If that does not help, restart the computer and update the graphics driver.';
   }
   gpuWarning.querySelector('button').addEventListener('click', () => { gpuWarning.hidden = true; });
 
