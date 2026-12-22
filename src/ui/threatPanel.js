@@ -1,3 +1,4 @@
+import { enterFullscreen } from '../input/touchMode.js';
 import { createVolumeSliders } from './volume.js';
 import { directorInfo, difficultyLabel, threatRate } from '../sim/director.js';
 
@@ -8,7 +9,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
  * antal fiender, ett reglage för svårighetsgrad (0–100) och en knapp som sparar spelet. Visar också korta
  * notiser. All text är på engelska.
  */
-export function createThreatPanel(el, toastEl, { onDifficulty, onSave, sound }) {
+export function createThreatPanel(el, toastEl, { onDifficulty, onSave, onGraphics, sound }) {
   el.innerHTML = `
     <div class="threat-title"></div>
     <div class="threat-status"></div>
@@ -19,6 +20,7 @@ export function createThreatPanel(el, toastEl, { onDifficulty, onSave, sound }) 
       <input type="range" min="0" max="100" step="1" />
     </label>
     <button class="threat-save" title="Ctrl+S">Save game</button>
+    <div class="threat-touch"><button class="threat-save threat-graphics">Graphics</button><button class="threat-save threat-full">Full screen</button></div>
     <details class="threat-sound"><summary>Sound</summary></details>`;
   const soundBox = el.querySelector('.threat-sound');
   createVolumeSliders(soundBox, sound);
@@ -42,6 +44,12 @@ export function createThreatPanel(el, toastEl, { onDifficulty, onSave, sound }) 
     saveButton.blur(); // annars trycker mellanslag (paus) på knappen igen
     onSave();
   });
+
+  // Bara på pekskärm, där tangenterna G och F11 saknas. iPhone kan inte visa sidor i helskärm.
+  el.querySelector('.threat-graphics').addEventListener('click', () => onGraphics());
+  const full = el.querySelector('.threat-full');
+  full.hidden = !document.fullscreenEnabled;
+  full.addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); else enterFullscreen(); });
 
   let toastTimer = null;
   let sliderInitialized = false;

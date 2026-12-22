@@ -1,4 +1,5 @@
 import structures from '../data/structures.js';
+import { touch } from '../input/touchMode.js';
 import units from '../data/units.js';
 import enhancements from '../data/enhancements.js';
 import { enhancementsFor, hasEnhancement, SLOT_NAMES } from '../sim/enhancements.js';
@@ -182,6 +183,10 @@ function enhancementRollover(key, acu, order, power) {
     `<div class="ro-facts">${status}</div>`;
 }
 
+/** Pekskärm: samma text, men med fingrarnas ord. */
+const forInput = (html) => (touch.active ? html.replace('Right-click', 'Hold').replace('Shift+click', 'Queue + tap')
+  .replace('Click:', 'Tap:').replace('Shift/Ctrl: 5', '×5: five at a time') : html);
+
 function tile(item) {
   const b = document.createElement('button');
   b.className = 'bm-tile' + (item.active ? ' bm-active' : '') + (item.done ? ' bm-done' : '');
@@ -224,7 +229,7 @@ function renderMenu(menu, handlers) {
   const show = (item) => {
     handlers.onHover(item.key);
     current = item.rollover;
-    rollover.innerHTML = current();
+    rollover.innerHTML = forInput(current());
     rollover.hidden = false;
   };
 
@@ -265,8 +270,9 @@ function renderMenu(menu, handlers) {
     }
     lastGroup = group;
     const b = tile(item);
-    b.addEventListener('mouseenter', () => show(item));
-    b.addEventListener('mouseleave', () => {
+    // Pekarhändelser: på pekskärm visas rutan medan man håller fingret på knappen.
+    b.addEventListener('pointerenter', () => show(item));
+    b.addEventListener('pointerleave', () => {
       handlers.onHover(null);
       current = null;
       rollover.hidden = true;
@@ -285,7 +291,7 @@ function renderMenu(menu, handlers) {
   root.appendChild(rollover);
 
   const refresh = () => {
-    if (current) rollover.innerHTML = current();
+    if (current) rollover.innerHTML = forInput(current());
   };
   return { root, bars, refresh };
 }

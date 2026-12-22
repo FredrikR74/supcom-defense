@@ -1,3 +1,5 @@
+import { touch } from './touchMode.js';
+
 /** Hur nära kanten (i pixlar) musen ska vara för att panorera. */
 export const EDGE_PIXELS = 24;
 /** Panoreringsfart i världsenheter per sekund, per enhet kameraavstånd. */
@@ -50,6 +52,7 @@ export function createCameraInput(canvas, rig, pickGround) {
   });
 
   window.addEventListener('mousemove', (e) => {
+    if (touch.active) return; // tryck ger också mushändelser
     clampToCanvas(e);
     mouse.inside = true;
     mouse.edgeHold = false;
@@ -57,7 +60,7 @@ export function createCameraInput(canvas, rig, pickGround) {
     mouse.overUi = e.target !== canvas && e.target !== document.body && e.target !== document.documentElement;
   });
   window.addEventListener('mouseout', (e) => {
-    if (e.relatedTarget) return; // flyttade bara mellan element
+    if (e.relatedTarget || touch.active) return; // flyttade bara mellan element
     clampToCanvas(e);
     mouse.inside = false;
     const [dx, dz] = edgePanDirection(mouse.x, mouse.y, canvas.clientWidth, canvas.clientHeight);
@@ -80,10 +83,10 @@ export function createCameraInput(canvas, rig, pickGround) {
   return {
     /** Muspekarens position i pixlar och NDC, eller null om den är utanför fönstret. */
     mouseScreen() {
-      return mouse.inside ? { x: mouse.x, y: mouse.y } : null;
+      return mouse.inside && !touch.active ? { x: mouse.x, y: mouse.y } : null;
     },
     mouseNdc() {
-      return mouse.inside ? toNdc(mouse.x, mouse.y) : null;
+      return mouse.inside && !touch.active ? toNdc(mouse.x, mouse.y) : null;
     },
 
     update(frameSeconds) {
@@ -93,7 +96,7 @@ export function createCameraInput(canvas, rig, pickGround) {
         dx += KEY_DIRS[code][0];
         dz += KEY_DIRS[code][1];
       }
-      if (((mouse.inside && !mouse.overUi) || mouse.edgeHold) && document.hasFocus()) {
+      if (((mouse.inside && !mouse.overUi) || mouse.edgeHold) && !touch.active && document.hasFocus()) {
         const [ex, ez] = edgePanDirection(mouse.x, mouse.y, canvas.clientWidth, canvas.clientHeight);
         dx += ex;
         dz += ez;

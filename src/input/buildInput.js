@@ -3,6 +3,7 @@ import { PLAYER_ID } from '../sim/constants.js';
 import { canPlace, snapBuildPosition, lineOfPlacements } from '../sim/placement.js';
 import structures from '../data/structures.js';
 import units from '../data/units.js';
+import { touch } from './touchMode.js';
 
 /** Markerade egna enheter som kan bygga `type`. */
 export function buildersFor(world, selection, type) {
@@ -30,6 +31,9 @@ const REASON_TEXT = {
   'outside map': 'Outside the map',
 };
 
+/** Så nära (pixlar) byggnaden måste ett drag börja för att flytta den i stället för kameran. */
+const GRAB_PIXELS = 60;
+
 export function createBuildInput(canvas, view, world, selection, ui) {
   /** Startpunkt (fäst mittpunkt) för en pågående Shift+dra-rad. */
   let lineStart = null;
@@ -54,8 +58,9 @@ export function createBuildInput(canvas, view, world, selection, ui) {
   }
 
   /** Byggplatser (med giltighet) för nuvarande läge: en, eller en hel rad vid Shift+dra. */
-  function placementsAt(ndc) {
-    const pos = snappedAt(ndc);
+  const placementsAt = (ndc) => placementsFor(snappedAt(ndc));
+
+  function placementsFor(pos) {
     if (!pos) return [];
     const { type } = ui.placing;
     const positions = lineStart ? lineOfPlacements(lineStart, pos, structures[type].size) : [pos];
@@ -133,13 +138,70 @@ export function createBuildInput(canvas, view, world, selection, ui) {
     reasonTip.style.top = `${r.top + ((1 - ndc.y) / 2) * r.height + 14}px`;
   }
 
+  // ---- Pekskärm: byggnaden ligger på en plats (`ui.placing.at`) tills man trycker Build. ----
+  let placed = [];
+  const groundPoint = (p) => view.pickAtNdc((p.x / canvas.clientWidth) * 2 - 1, 1 - (p.y / canvas.clientHeight) * 2);
+  const touchPos = () => (ui.placing.at ? snapBuildPosition(world, ui.placing.type, ui.placing.at.x, ui.placing.at.z) : null);
+
   return {
+    /** Flyttar byggnaden som placeras till skärmpunkten `p` (pixlar). */
+    moveTo(p) {
+      const at = groundPoint(p);
+      if (at && ui.placing) ui.placing.at = at;
+    },
+
+    /** Börjar dra byggnaden om `p` är nära den. Returnerar en funktion som flyttar den, eller null. */
+    grab(p) {
+      const pos = ui.placing?.at && touchPos();
+      if (!pos) return null;
+      const s = view.groundScreenPos(pos.x, pos.z);
+      if (Math.hypot(s.x - p.x, s.y - p.y) > GRAB_PIXELS) return null;
+      const [dx, dy] = [s.x - p.x, s.y - p.y];
+      return (to) => this.moveTo({ x: to.x + dx, y: to.y + dy });
+    },
+
+    /** Bygger på platsen (eller hela raden). Med `queue` ligger placeringen kvar för fler. */
+    build(queue) {
+      if (!ui.placing || !placed.some((p) => p.ok)) return;
+      const row = Boolean(lineStart);
+      queueBuilds(placed, queue || row);
+      lineStart = null;
+      if (!queue) ui.placing = null;
+    },
+
+    /** Slår på eller av radbygge från byggnadens plats. */
+    toggleRow() {
+      lineStart = lineStart || !ui.placing ? null : touchPos();
+    },
+
+    cancel() {
+      ui.placing = null;
+      lineStart = null;
+    },
+
+    /** Läget för knappraden på pekskärm, eller null om inget placeras. */
+    status() {
+      if (!ui.placing) return null;
+      const good = placed.filter((p) => p.ok).length;
+      const bad = placed.find((p) => !p.ok);
+      return { ok: good > 0, count: good, row: Boolean(lineStart), reason: bad ? REASON_TEXT[bad.reason] ?? 'Cannot build here' : null };
+    },
+
     /** Uppdaterar förhandsvisningen. Anropas varje frame. */
     update(mouseNdc) {
       if (ui.placing && buildersFor(world, selection, ui.placing.type).length === 0) {
         ui.placing = null;
       }
       if (!ui.placing) lineStart = null;
+      if (touch.active && ui.placing) {
+        // På pekskärm ligger byggnaden kvar där man lagt den; skälet visas i knappraden.
+        ui.placing.at ??= groundPoint({ x: canvas.clientWidth / 2, y: canvas.clientHeight * 0.42 });
+        placed = placementsFor(touchPos());
+        view.setPlacementGhosts(ui.placing.type, placed);
+        reasonTip.hidden = true;
+        return;
+      }
+      placed = [];
       if (!ui.placing || !mouseNdc) {
         view.setPlacementGhosts(null);
         reasonTip.hidden = true;

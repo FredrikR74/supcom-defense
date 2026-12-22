@@ -6,6 +6,7 @@ import { buildIcon } from './buildIcons.js';
 import { shortName } from './buildMenu.js';
 import { regenRate } from '../sim/veterancy.js';
 import { techName, techRoman } from './tech.js';
+import { touch } from '../input/touchMode.js';
 import { isRevealed, isDetected } from '../sim/intel.js';
 
 const fmt = (v) => v.toFixed(1);
@@ -51,9 +52,10 @@ const assistersOf = (world, factory) => world.entities.filter((u) =>
 function describe(e, { enemy, world }) {
   // Radarblipp: bara att det finns en fiende där, inte vad den är.
   if (!isRevealed(e)) {
+    const attack = touch.active ? 'Tap with units selected: attack' : 'Right-click with units selected: attack';
     return '<div class="info-name info-enemy">Radar contact</div>' +
       '<div class="info-row info-sub">Enemy · on radar only</div>' +
-      '<div class="info-row info-sub">Right-click with units selected: attack</div>';
+      `<div class="info-row info-sub">${attack}</div>`;
   }
   const def = getDef(e.type);
   if (e.kind === 'wreck') {
@@ -149,6 +151,8 @@ export function createSelectionInfo(el, { onSelectOnly, onDeselect } = {}) {
   el.addEventListener('contextmenu', (e) => {
     if (e.target.closest?.('.sel-tile')) e.preventDefault();
   });
+  // Pekskärm: panelen visar bara det viktigaste tills man trycker på den.
+  el.addEventListener('click', (e) => { if (!e.target.closest('.sel-tile')) el.classList.toggle('info-open'); });
   // Skriv bara om panelen när innehållet ändrats, så att hover och verktygstips håller.
   let shown = '';
   const render = (html) => {

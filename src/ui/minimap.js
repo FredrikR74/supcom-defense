@@ -61,13 +61,13 @@ export function createMinimap(el, world, view) {
     const r = canvas.getBoundingClientRect();
     view.centerOn(((e.clientX - r.left) / r.width) * n, ((e.clientY - r.top) / r.height) * n);
   };
-  canvas.addEventListener('mousedown', (e) => {
-    e.stopPropagation();
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
     dragging = true;
     moveCamera(e);
   });
-  window.addEventListener('mousemove', (e) => { if (dragging) moveCamera(e); });
-  window.addEventListener('mouseup', () => { dragging = false; });
+  canvas.addEventListener('pointermove', (e) => { if (dragging) moveCamera(e); });
+  for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, () => { dragging = false; });
 
   let lastDraw = 0;
 

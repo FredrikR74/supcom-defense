@@ -2,7 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Tillagd på hemskärmen öppnas spelet utan webbläsarens fält (iPhone saknar annars helskärm). -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#0b0f14" />
     <title>SupCom Defense</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -31,6 +36,8 @@
     <div id="debug" hidden></div>
     <div id="minimap"></div>
     <div id="speed" hidden></div>
+    <div id="touch-bar"></div>
+    <div id="rotate"><b>Turn your phone sideways</b><span>The game is paused until you do.</span></div>
     <div id="menu" hidden></div>
     <script type="module" src="/src/main.js"></script>
   </body>

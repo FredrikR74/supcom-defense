@@ -16,6 +16,10 @@ import { createQualityControl, isSoftwareRenderer } from './quality.js';
 import { COMBINED } from './modelParts.js';
 import { isVisibleAt, isDetected } from '../sim/intel.js';
 import { raycastTerrain, isInsideMap, getHeight } from '../sim/terrain.js';
+import { touch } from '../input/touchMode.js';
+
+/** Så nära (pixlar) en enhet ett tryck med fingret räknas som en träff. */
+const FINGER_PIXELS = 18;
 
 /** Över detta kameraavstånd visas strategiska ikoner i stället för meshes. */
 export const STRATEGIC_DISTANCE = 110;
@@ -155,7 +159,9 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
         Math.abs(ground.x - e.x) <= e.radius && Math.abs(ground.z - e.z) <= e.radius);
       if (structure) return structure.id;
       // Små enheter i rörelse är svåra att träffa: ta närmaste enhet eller vrak nära markpunkten.
-      const tolerance = 0.8 + rig.distance * 0.01;
+      // Ett finger är grövre än en muspekare.
+      const finger = touch.active ? (rig.distance * FINGER_PIXELS) / (camera.projectionMatrix.elements[5] * canvas.clientHeight / 2) : 0;
+      const tolerance = Math.max(0.8 + rig.distance * 0.01, finger);
       let best = null;
       let bestDist = Infinity;
       for (const e of world.entities) {
@@ -168,6 +174,10 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
         }
       }
       return best?.id ?? null;
+    },
+    /** Skärmposition i pixlar för en punkt på marken. */
+    groundScreenPos(x, z) {
+      return toScreen(new THREE.Vector3(x, getHeight(terrain, x, z), z));
     },
     /** Skärmposition i pixlar för entitetens mitt. */
     entityScreenPos(entity) {

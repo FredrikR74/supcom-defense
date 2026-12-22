@@ -1,5 +1,5 @@
 import { createWorld, tickWorld, TICK_SECONDS, PLAYER_ID } from './sim/world.js';
-import { getEntity } from './sim/entities.js';
+import { getEntity, getDef } from './sim/entities.js';
 import { queueCommand } from './sim/commands.js';
 import { spawnSquad } from './sim/squads.js';
 import { acuRespawnIn } from './sim/acu.js';
@@ -9,6 +9,9 @@ import { createRenderer } from './render/renderer.js';
 import { QUALITY_MODES, loadQualityMode, saveQualityMode } from './render/quality.js';
 import { createCameraInput } from './input/cameraInput.js';
 import { createBuildInput } from './input/buildInput.js';
+import { createTouchInput } from './input/touchInput.js';
+import { touch, initTouchMode, enterFullscreen } from './input/touchMode.js';
+import { createTouchBar } from './ui/touchBar.js';
 import { createSelectionInput } from './input/selection.js';
 import { createDebugOverlay } from './ui/debug.js';
 import { createFrameProfiler } from './devtools/frameProfiler.js';
@@ -40,6 +43,17 @@ const MODE_HINTS = {
   patrol: 'Patrol: click a point · Shift adds more · Esc cancels',
   overcharge: 'Overcharge: click an enemy · Right-click or Esc cancels',
 };
+
+/** Samma lägen på pekskärm. */
+const TOUCH_HINTS = {
+  move: 'Move: tap a point',
+  attack: 'Attack: tap an enemy or the ground',
+  patrol: 'Patrol: tap a point',
+  overcharge: 'Overcharge: tap an enemy',
+  context: 'Tap what to assist or repair, or a rally point',
+};
+/** Hastigheterna som knappen på pekskärm växlar mellan. */
+const TOUCH_SPEEDS = [1, 2, 4, 0.5];
 
 const $ = (id) => document.getElementById(id);
 const sound = createSound();
@@ -99,6 +113,17 @@ function startGame({ world, camera = null, groups = [] }) {
   const buildInput = createBuildInput(canvas, view, world, selection, ui);
   const selectionInput = createSelectionInput(canvas, $('selection-box'), view, world, selection, ui);
 
+  canvas.addEventListener('pointerdown', () => $('threat').classList.remove('threat-open'));
+  createTouchInput(canvas, view.rig, {
+    onTap: (p) => (ui.placing ? buildInput.moveTo(p) : selectionInput.tap(p, Boolean(ui.queue))),
+    onBox: (rect, done) => {
+      if (done && !ui.placing) selectionInput.boxSelect(rect, false);
+      selectionInput.showBox(done || ui.placing ? null : rect);
+    },
+    onHold: (p) => { if (!ui.placing) selectionInput.clickSelect(p, false); },
+    grab: (p) => buildInput.grab(p),
+  });
+
   /**
    * Orderlägen från ordermenyn (som i FA): nästa klick blir en order.
    * 'move' (en punkt), 'attack' (en fiende), 'patrol' (patrullpunkter, P) och
@@ -144,8 +169,60 @@ function startGame({ world, camera = null, groups = [] }) {
   const threatPanel = createThreatPanel($('threat'), $('toast'), {
     onDifficulty: (value) => queueCommand(world, { type: 'setDifficulty', owner: PLAYER_ID, value }),
     onSave: saveGame,
+    onGraphics: nextQuality,
     sound,
   });
+
+  function nextQuality() {
+    const mode = QUALITY_MODES[(QUALITY_MODES.indexOf(view.quality.mode) + 1) % QUALITY_MODES.length];
+    view.setQuality(mode);
+    saveQualityMode(mode);
+    threatPanel.toast(`Graphics: ${mode[0].toUpperCase()}${mode.slice(1)}`);
+  }
+
+  /** Egna stridsenheter (inte byggare), för knappen Army. */
+  const army = () => world.entities.filter((e) => e.owner === PLAYER_ID && e.kind === 'unit' &&
+    getDef(e.type).weapon && !getDef(e.type).buildPower);
+  const touchBar = createTouchBar($('touch-bar'), {
+    onPause: () => { time.paused = !time.paused; },
+    onSpeed: () => {
+      const next = TOUCH_SPEEDS[(TOUCH_SPEEDS.indexOf(SPEEDS[time.speed]) + 1) % TOUCH_SPEEDS.length];
+      time.speed = SPEEDS.indexOf(next);
+    },
+    onPanel: () => $('threat').classList.toggle('threat-open'),
+    onArmy: () => { for (const e of army()) selection.add(e.id); },
+    onContext: () => startMode('context'),
+    onQueue: () => {
+      ui.queue = !ui.queue;
+      if (!ui.queue) ui.mode = null; // som när Shift släpps
+    },
+    onDeselect: () => {
+      selection.clear();
+      ui.mode = null;
+      ui.queue = false;
+    },
+    onBuild: () => buildInput.build(Boolean(ui.queue)),
+    onRow: () => buildInput.toggleRow(),
+    onCancel: () => buildInput.cancel(),
+  });
+  function updateTouchBar() {
+    const selected = { units: 0, factories: 0, others: 0 };
+    for (const id of selection) {
+      const e = getEntity(world, id);
+      if (!e) continue;
+      if (e.kind === 'unit') selected.units++;
+      else if (structures[e.type]?.produces) selected.factories++;
+      else selected.others++;
+    }
+    if (selection.size === 0) ui.queue = false;
+    const placement = buildInput.status();
+    touchBar.update({
+      paused: time.paused, speedText: `${SPEEDS[time.speed]}×`, panelOpen: $('threat').classList.contains('threat-open'),
+      selected, mode: ui.mode, queueing: Boolean(ui.queue), rowing: Boolean(placement?.row), placement, hasArmy: army().length > 0,
+      statusText: world.director.state === 'grace' ? $('threat').querySelector('.threat-status').textContent : $('threat').querySelector('.threat-enemies').textContent,
+    });
+  }
+  const portrait = matchMedia('(orientation: portrait) and (max-width: 600px)');
 
   /** Sparar spelet som det är just nu; det laddas från startmenyn. */
   async function saveGame() {
@@ -249,12 +326,7 @@ function startGame({ world, camera = null, groups = [] }) {
     if (e.key === '-' || e.code === 'NumpadSubtract') time.speed = Math.max(0, time.speed - 1);
     if (e.code === 'KeyM') threatPanel.toast(sound.toggleMute() ? 'Sound off' : 'Sound on');
     // G = nästa grafiknivå.
-    if (e.code === 'KeyG') {
-      const mode = QUALITY_MODES[(QUALITY_MODES.indexOf(view.quality.mode) + 1) % QUALITY_MODES.length];
-      view.setQuality(mode);
-      saveQualityMode(mode);
-      threatPanel.toast(`Graphics: ${mode[0].toUpperCase()}${mode.slice(1)}`);
-    }
+    if (e.code === 'KeyG') nextQuality();
     // Felsökning: F7 = debugruta, F8 = blockerade rutor, F9 = flödesfältet.
     if (e.code === 'F7') {
       e.preventDefault();
@@ -301,7 +373,9 @@ function startGame({ world, camera = null, groups = [] }) {
     const frameSeconds = (now - last) / 1000;
     last = now;
 
-    const gameSeconds = time.paused ? 0 : frameSeconds * SPEEDS[time.speed];
+    // Stående telefon: spelet väntar tills man vrider den (se #rotate).
+    const waiting = touch.active && portrait.matches;
+    const gameSeconds = time.paused || waiting ? 0 : frameSeconds * SPEEDS[time.speed];
     const { ticks, alpha } = step.advance(gameSeconds);
     measure('sim', () => { for (let i = 0; i < ticks; i++) tickWorld(world); });
 
@@ -334,8 +408,10 @@ function startGame({ world, camera = null, groups = [] }) {
     hoverInfo.update(hovered, hovered && view.entityLabelScreenPos(hovered));
     resources.update(world.players[PLAYER_ID].economy, ownCounts(world));
     measure('command panel', () => commandPanel.update(world, selection, ui));
-    modeHint.hidden = !MODE_HINTS[ui.mode];
-    if (MODE_HINTS[ui.mode]) modeHint.textContent = MODE_HINTS[ui.mode];
+    const hint = (touch.active ? TOUCH_HINTS : MODE_HINTS)[ui.mode];
+    modeHint.hidden = !hint;
+    if (hint && modeHint.textContent !== hint) modeHint.textContent = hint;
+    if (touch.active) updateTouchBar();
     measure('threat panel', () => threatPanel.update(world, { respawnIn: acuRespawnIn(world) }));
     measure('selection info', () => selectionInfo.update(world, selection, ui));
     measure('idle panel', () => idlePanel.update(world));
@@ -368,12 +444,14 @@ function startGame({ world, camera = null, groups = [] }) {
 
 const newGame = ({ map, difficulty }) => ({ world: createWorld({ seed: 1, map, config: { difficulty } }) });
 
+initTouchMode();
 // Startmeny först; i dev kan `?quick` hoppa direkt in i första kartan.
 const params = new URLSearchParams(location.search);
 if (import.meta.env.DEV && params.has('quick')) {
   startGame(newGame({ map: maps[0], difficulty: gameConfig.difficulty }));
 } else {
   showStartMenu($('menu'), maps, { difficulty: gameConfig.difficulty, loadGame, sound }).then((choice) => {
+    if (touch.active) enterFullscreen();
     sound.init(); // Start-klicket är en användarhandling, så ljud får spelas
     startGame(choice.loaded ?? newGame(choice));
   });

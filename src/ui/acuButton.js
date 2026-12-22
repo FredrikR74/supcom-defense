@@ -3,6 +3,7 @@ import { getEntity } from '../sim/entities.js';
 import { acuRespawnIn } from '../sim/acu.js';
 import { installedEnhancements } from '../sim/enhancements.js';
 import { buildIcon } from './buildIcons.js';
+import { createDoubleTap, touch } from '../input/touchMode.js';
 import enhancements from '../data/enhancements.js';
 
 /** Hur länge knappen blinkar rött efter att ACU:n tagit skada (sekunder). */
@@ -32,13 +33,16 @@ export function createAcuButton(el, { onSelect, onCenter }) {
   let world = null;
   let lastHp = null;
   let hitUntil = 0;
+  const isDouble = createDoubleTap();
 
   el.addEventListener('mousedown', (e) => e.stopPropagation());
   el.addEventListener('click', (e) => {
     const acu = world && getEntity(world, world.acuId);
     if (!acu) return;
+    // På pekskärm räcker det att trycka igen när den redan är markerad.
+    const again = touch.active && el.classList.contains('acu-selected');
     onSelect(acu);
-    if (e.detail >= 2) onCenter(acu);
+    if (isDouble(e) || again) onCenter(acu);
   });
 
   return {

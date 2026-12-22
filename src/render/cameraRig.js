@@ -51,6 +51,13 @@ export function createCameraRig(camera, {
       rig.apply();
     },
 
+    /** Flyttar kameran så att marken under skärmpunkten `from` hamnar under `to` (NDC). */
+    drag(from, to) {
+      const a = intersectPlane(rig.rayAt(from.x, from.y), target.y);
+      const b = intersectPlane(rig.rayAt(to.x, to.y), target.y);
+      if (a && b) rig.pan(a.x - b.x, a.z - b.z);
+    },
+
     /**
      * Zoomar med `factor` (<1 in, >1 ut) så att markpunkten under skärmpunkten
      * ligger kvar under den. `pickGround(ray)` returnerar markträff eller null.

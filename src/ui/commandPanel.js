@@ -67,7 +67,9 @@ export function createCommandPanel(el, {
   let refreshMenu = null;
 
   /** Som i FA: Ctrl eller Shift gör att ett klick gäller 5 i stället för 1. */
-  const batch = (e) => (e.ctrlKey || e.shiftKey ? 5 : 1);
+  const batch = (e) => (e.ctrlKey || e.shiftKey || queueing ? 5 : 1);
+  /** Knappen Queue på pekskärm är på (motsvarar Shift). */
+  let queueing = false;
 
   /**
    * Fabrikens kö i ordning, där flera av samma typ i rad visas som en ruta med
@@ -198,6 +200,7 @@ export function createCommandPanel(el, {
 
   return {
     update(world, selection, ui) {
+      queueing = Boolean(ui.queue);
       const selected = world.entities.filter((e) => selection.has(e.id) && e.owner === PLAYER_ID);
 
       const buildable = new Set();
@@ -375,7 +378,7 @@ export function createCommandPanel(el, {
           onTech: (key) => { tech = key; signature = ''; },
           onHover: (key) => { hovered = key; },
           onBuild,
-          onEnhance,
+          onEnhance: (key, queue) => onEnhance(key, queue || queueing),
           onCancelEnhance,
         });
         enhanceBars = menu.bars;

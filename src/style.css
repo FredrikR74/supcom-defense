@@ -1013,3 +1013,163 @@ html, body {
 /* Med panelen längst ner flyttas infopanelen och minikartan upp ovanför den. */
 body.has-bar #info,
 body.has-bar #minimap { bottom: calc(var(--bar-h) + 8px); }
+
+/*
+ * Pekskärm (klassen `touch` på body, se input/touchMode.js). Byggd för en
+ * telefon i liggande läge: hotpanelen ligger bakom ☰, och knappar som ersätter
+ * tangentbordet visas (ui/touchBar.js).
+ */
+:root {
+  --sl: env(safe-area-inset-left, 0px);
+  --sr: env(safe-area-inset-right, 0px);
+  --sb: env(safe-area-inset-bottom, 0px);
+}
+#touch-bar, #rotate, .threat-touch { display: none; }
+
+body.touch {
+  position: fixed;
+  inset: 0;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  --bar-h: calc(94px + min(var(--sb), 12px));
+}
+body.touch #game { height: 100dvh; }
+#game, #minimap canvas { touch-action: none; }
+body.touch #touch-bar { display: block; }
+
+body.touch .tb-group { position: fixed; display: flex; gap: 6px; align-items: center; }
+body.touch .tb-group[hidden], body.touch .tb[hidden] { display: none; }
+.tb {
+  min-width: 44px;
+  height: 40px;
+  padding: 0 12px;
+  font: 700 13px system-ui, sans-serif;
+  color: #e5e7eb;
+  background: #1a2536f2;
+  border: 1px solid #475a78;
+  border-radius: 6px;
+}
+.tb:active { background: #2b3f5c; }
+.tb-on { color: #0b0f14; background: #facc15; border-color: #facc15; }
+.tb-main { min-width: 84px; color: #0b0f14; background: #4ade80; border-color: #4ade80; }
+.tb-main:disabled { color: #94a3b8; background: #1a2536f2; border-color: #475a78; }
+.tb-top { top: 6px; right: calc(6px + var(--sr)); }
+.tb-top .tb { padding: 0 6px; }
+.tb-status { position: fixed; top: 50px; right: calc(6px + var(--sr)); padding: 2px 8px; font: 600 11px system-ui, sans-serif; color: #fca5a5; background: #0b0f14b0; border-radius: 4px; pointer-events: none; }
+.tb-actions, .tb-place { bottom: calc(8px + min(var(--sb), 12px)); right: calc(116px + var(--sr)); }
+body.has-bar :is(.tb-actions, .tb-place) { bottom: calc(var(--bar-h) + 8px); }
+.tb-reason {
+  max-width: 210px;
+  padding: 5px 10px;
+  font: 600 12px/1.25 system-ui, sans-serif;
+  color: #e5e7eb;
+  background: #0b0f14d9;
+  border-radius: 6px;
+}
+.tb-bad { color: #fecaca; background: #450a0aee; }
+
+/* Överst: ACU:n, resurserna och knapparna på en rad. */
+body.touch #acu { top: 6px; left: calc(6px + var(--sl)); width: 118px; height: 40px; box-sizing: border-box; padding: 2px 6px 2px 2px; gap: 6px; }
+body.touch .acu-icon { width: 34px; height: 34px; box-sizing: border-box; padding: 2px; }
+body.touch .acu-body { gap: 2px; }
+body.touch .acu-name { font-size: 11px; line-height: 1; }
+body.touch .acu-bar { height: 4px; }
+body.touch .acu-hp { font-size: 9px; line-height: 1; white-space: nowrap; }
+body.touch .acu-uptext { display: none; }
+body.touch #resources {
+  left: calc(130px + var(--sl));
+  right: calc(158px + var(--sr));
+  width: auto;
+  max-width: 520px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  transform: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  padding: 4px 8px 5px;
+  font-size: 11px;
+}
+body.touch .resource { gap: 3px 6px; }
+body.touch .resource + .resource { margin-left: 8px; padding-left: 8px; }
+body.touch .resource-label { font-size: 9px; letter-spacing: 0.03em; }
+body.touch .resource-rates { grid-template-columns: 34px 34px; font-size: 10px; }
+body.touch .resource-units { min-width: 30px; margin-left: 8px; padding-left: 8px; }
+body.touch .resource-units-count { font-size: 13px; }
+
+body.touch #threat { display: none; top: 52px; right: calc(6px + var(--sr)); width: 210px; max-height: calc(100dvh - 80px); overflow-y: auto; box-sizing: border-box; z-index: 6; }
+body.touch #threat.threat-open { display: block; }
+body.touch .threat-save { padding: 9px 0; }
+body.touch .threat-touch { display: flex; gap: 6px; }
+body.touch .threat-sound summary { padding: 8px 0; }
+body.touch #threat input[type='range'] { height: 28px; }
+
+body.touch #idle { top: 52px; left: calc(6px + var(--sl)); }
+body.touch .idle-button { padding: 8px 10px; font-size: 11px; }
+
+/* Markeringens uppgifter: kortfattat, tryck för resten. */
+body.touch #info { left: calc(6px + var(--sl)); max-width: 200px; min-width: 130px; padding: 5px 8px; font-size: 11px; line-height: 1.4; pointer-events: auto; }
+body.touch #info:has(.sel-grid) { max-width: 240px; }
+body.touch #info:not(.info-open) .info-name ~ .info-row:nth-of-type(n + 3) { display: none; }
+body.touch #info .info-label { min-width: 54px; }
+
+body.touch #minimap { right: calc(6px + var(--sr)); padding: 2px; }
+body.touch #minimap canvas { width: 98px; height: 98px; }
+
+/* Panelen längst ner: rutorna på en rad som man drar i sidled. */
+body.touch #commands { padding: 4px calc(6px + var(--sr)) min(var(--sb), 12px) calc(6px + var(--sl)); }
+body.touch .bar-orders { flex: 0 0 auto; max-width: 42%; overflow-x: auto; }
+body.touch #commands { z-index: 5; }
+body.touch #commands.bar-narrow .bar-orders { max-width: none; }
+body.touch .ord-grid { grid-template-rows: repeat(2, 38px); grid-auto-columns: 58px; }
+body.touch .cmd { width: 58px; height: 38px; }
+body.touch .cmd-sub { display: none; }
+body.touch .bm-grid { flex-wrap: nowrap; overflow: auto hidden; align-items: center; scrollbar-width: none; }
+body.touch .bm-tile { width: 60px; height: 58px; }
+body.touch .bm-icon { width: 32px; height: 32px; }
+body.touch .bm-vtabs { width: 92px; }
+body.touch .bm-vtab { padding: 5px 4px; }
+body.touch .sel-tile { width: 46px; }
+body.touch .bm-rollover { left: 0; }
+body.touch .cmd-queue { overflow-x: auto; scrollbar-width: none; }
+body.touch .queue-chip { padding: 3px 9px; }
+body.touch .cmd-collapse { top: -25px; padding: 5px 12px; left: calc(210px + var(--sl)); }
+body.touch #mode-hint { top: 54px; }
+
+@media (orientation: portrait) and (max-width: 600px) {
+  body.touch #rotate {
+    position: fixed;
+    inset: 0;
+    z-index: 9;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font: 15px system-ui, sans-serif;
+    color: #cbd5e1;
+    background: #0b0f14f2;
+  }
+  body.touch #rotate b { font-size: 22px; color: #f1f5f9; }
+}
+/* Startmenyn på en liggande telefon: kartorna i två spalter. */
+body.touch #menu { padding: 14px calc(16px + var(--sr)) 14px calc(16px + var(--sl)); }
+@media (min-width: 600px) and (max-width: 1000px) {
+  body.touch .menu-columns { grid-template-columns: minmax(0, 1fr); }
+  body.touch .menu-maps { display: grid; grid-template-columns: 1fr 1fr; }
+}
+/* Byggmenyns flikar får plats på höjden: förstärkningarna ligger i två spalter. */
+body.touch .bm-vtabs { width: 108px; overflow-y: auto; scrollbar-width: none; }
+body.touch .bm-vtab { padding: 3px 4px; min-height: 26px; font-size: 9px; letter-spacing: 0; }
+body.touch #rotate { z-index: 60; }
+body.touch .bm-vtab-wide { grid-column: auto; }
+/* Små telefoner. */
+@media (max-width: 700px) {
+  body.touch .resource-label { font-size: 0; }
+  body.touch .cmd-collapse { left: auto; right: calc(6px + var(--sr)); top: -22px; padding: 3px 10px; }
+  body.touch.has-bar #minimap { bottom: calc(var(--bar-h) + 26px); }
+  body.touch #info { max-width: 170px; }
+  body.touch .tb-reason { max-width: 110px; }
+}

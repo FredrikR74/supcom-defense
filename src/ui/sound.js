@@ -270,6 +270,8 @@ export function createSound() {
     if (!context) {
       // Slingorna ska inte låta när spelet ligger i en bakgrundsflik.
       document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
+      // Telefoner stoppar ljudet vid samtal och låst skärm; ett tryck startar det igen.
+      window.addEventListener('pointerup', () => { if (ctx.state !== 'running') ctx.resume(); });
     }
     // Limiter sist i kedjan.
     const limiter = ctx.createDynamicsCompressor();

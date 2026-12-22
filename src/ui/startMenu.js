@@ -1,4 +1,5 @@
 import { difficultyLabel } from '../sim/director.js';
+import { touch } from '../input/touchMode.js';
 import { listSaves, deleteSave } from './saveStore.js';
 import { createMapPreview } from './mapPreview.js';
 import { createVolumeSliders } from './volume.js';
@@ -31,6 +32,12 @@ const CONTROLS = [
   ['Camera', [['W A S D', 'Pan (or the screen edge)'], ['Wheel', 'Zoom'], ['Space', 'Pause'], ['+ / −', 'Game speed']]],
   ['Units', [['Left-click', 'Select'], ['Right-click', 'Move, attack, repair, reclaim'], ['Shift', 'Queue orders'], ['P', 'Patrol'], ['Delete', 'Sell']]],
   ['Groups & game', [['Ctrl + 1–9', 'Set group'], ['1–9', 'Select group'], ['Ctrl + S', 'Save'], ['M', 'Sound'], ['G', 'Graphics']]],
+];
+
+const TOUCH_CONTROLS = [
+  ['Camera', [['Drag', 'Move'], ['Pinch', 'Zoom'], ['ACU button twice', 'Go to the ACU']]],
+  ['Units', [['Tap', 'Select, or give an order'], ['Hold, then drag', 'Select with a box'], ['Double-tap', 'Select all of a type'], ['✕', 'Deselect']]],
+  ['Building', [['Drag', 'Move the building'], ['Build', 'Confirm the place'], ['Row', 'Build several in a line'], ['Hold a button', 'Read about it, or remove from the queue']]],
 ];
 
 /**
@@ -143,7 +150,7 @@ export function showStartMenu(el, maps, { difficulty = 50, loadGame, sound }) {
       </div>
       <details class="menu-help">
         <summary>Controls</summary>
-        <div class="menu-controls">${CONTROLS.map(([title, rows]) => `<div><h3>${title}</h3><dl>${
+        <div class="menu-controls">${(touch.active ? TOUCH_CONTROLS : CONTROLS).map(([title, rows]) => `<div><h3>${title}</h3><dl>${
           rows.map(([keys, what]) => `<dt>${kbd(keys)}</dt><dd>${what}</dd>`).join('')}</dl></div>`).join('')}</div>
       </details>
       <div class="menu-dev"><a href="${import.meta.env.BASE_URL}sfx/CREDITS.txt" target="_blank" rel="noopener">Sound credits</a>${

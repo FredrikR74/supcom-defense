@@ -1,5 +1,6 @@
 import { PLAYER_ID } from '../sim/constants.js';
 import { isIdleBuilder, isIdleFactory, getDef } from '../sim/entities.js';
+import { createDoubleTap } from '../input/touchMode.js';
 import { techShort } from './tech.js';
 
 /**
@@ -34,12 +35,13 @@ export function createIdlePanel(el, { onSelect, onSelectAll }) {
     b.dataset.type = group.key;
     b.hidden = true;
     cursor[group.key] = 0;
+    const isDouble = createDoubleTap();
     b.addEventListener('mousedown', (e) => e.stopPropagation());
     b.addEventListener('click', (e) => {
       const idle = currentIdle(group);
       if (idle.length === 0) return;
       // Dubbelklick (andra klicket i följd) markerar alla sysslolösa av sorten.
-      if (e.detail >= 2) {
+      if (isDouble(e)) {
         onSelectAll(idle);
         return;
       }
