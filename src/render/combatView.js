@@ -1,3 +1,4 @@
+import { BURN_SECONDS } from '../ui/ambience.js';
 import * as THREE from 'three';
 import { uploadFirst } from './uploadRange.js';
 import { getHeight } from '../sim/terrain.js';
@@ -277,8 +278,6 @@ function createGroundMarks(texture, capacity, darken) {
 
 const rand = (min, max) => min + Math.random() * (max - min);
 
-/** Så länge ett nytt vrak brinner och ryker. */
-const BURN_SECONDS = 14;
 /** Så länge ljuskupolen från commanderns explosion syns. */
 const DOME_SECONDS = 0.9;
 

@@ -1,3 +1,4 @@
+import { createVolumeSliders } from './volume.js';
 import { directorInfo, difficultyLabel, threatRate } from '../sim/director.js';
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -7,7 +8,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
  * antal fiender, ett reglage för svårighetsgrad (0–100) och en knapp som sparar spelet. Visar också korta
  * notiser. All text är på engelska.
  */
-export function createThreatPanel(el, toastEl, { onDifficulty, onSave }) {
+export function createThreatPanel(el, toastEl, { onDifficulty, onSave, sound }) {
   el.innerHTML = `
     <div class="threat-title"></div>
     <div class="threat-status"></div>
@@ -17,7 +18,11 @@ export function createThreatPanel(el, toastEl, { onDifficulty, onSave }) {
       <span class="threat-difficulty-label"></span>
       <input type="range" min="0" max="100" step="1" />
     </label>
-    <button class="threat-save" title="Ctrl+S">Save game</button>`;
+    <button class="threat-save" title="Ctrl+S">Save game</button>
+    <details class="threat-sound"><summary>Sound</summary></details>`;
+  const soundBox = el.querySelector('.threat-sound');
+  createVolumeSliders(soundBox, sound);
+  soundBox.querySelector('summary').addEventListener('click', (e) => e.currentTarget.blur()); // mellanslag är paus
   const title = el.querySelector('.threat-title');
   const status = el.querySelector('.threat-status');
   const enemies = el.querySelector('.threat-enemies');

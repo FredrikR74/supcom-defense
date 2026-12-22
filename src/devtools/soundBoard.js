@@ -57,10 +57,16 @@ section('Impacts (in game)', [
 section('Explosions (in game)', [
   { label: 'Mole dies', sub: 'small unit', onClick: () => play({ type: 'death', kind: 'unit', size: units.mole.radius }) },
   { label: 'Mantis dies', sub: 'unit', onClick: () => play({ type: 'death', kind: 'unit', size: units.mantis.radius }) },
-  { label: 'ACU dies', sub: 'large unit', onClick: () => play({ type: 'death', kind: 'unit', size: units.acu.radius }) },
+  { label: 'ACU dies', sub: 'large unit', onClick: () => play({ type: 'death', kind: 'unit', unit: 'acu', size: units.acu.radius }) },
+  { label: 'Quantum Gateway destroyed', sub: 'core', onClick: () => play({ type: 'death', kind: 'structure', unit: 'core', size: 3 }) },
   { label: 'Point Defense destroyed', sub: 'small structure', onClick: () => play({ type: 'death', kind: 'structure', size: 0.7 }) },
   { label: 'Land Factory destroyed', sub: 'large structure', onClick: () => play({ type: 'death', kind: 'structure', size: 2.8 }) },
 ]);
+
+section('Completed (in game)', ['built', 'upgraded', 'unitReady'].map((type) => ({
+  label: type,
+  onClick: () => play({ type, owner: 1 }),
+})));
 
 section('Voice', ['Commander down', 'Commander online'].map((text) => ({
   label: text,

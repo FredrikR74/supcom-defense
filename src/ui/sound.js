@@ -1,3 +1,6 @@
+import { createAmbienceTracker, LOOPS } from './ambience.js';
+import { loadVolume, saveVolume, volumeGain } from './volume.js';
+
 /**
  * Ljud (Web Audio): skott, artillerinedslag och explosioner är inspelningar
  * från Freesound och Kenneys Sci-fi Sounds (public/sfx/, se CREDITS.txt), med
@@ -5,7 +8,8 @@
  * dödar har inget ljud. Talade meddelanden som "Commander down" är inspelade
  * på engelska i public/voice/ (se scripts/generateVoice.ps1) och spelas genom
  * ett lätt radiofilter; saknas ett klipp används webbläsarens talsyntes.
- * M slår av och på.
+ * M slår av och på. Bygge, eld, motorer och avlägsen strid är slingor som
+ * följer det som händer runt kameran (se ambience.js).
  *
  * Varje ljud går genom en egen kedja: avståndsfilter (ljud långt bort blir
  * dovare, inte bara tystare) och stereo efter var det är i bild, och sedan till
@@ -17,6 +21,36 @@
  * inte låter som en maskin.
  */
 const HEARING_DISTANCE = 90;
+/** Kamerahöjden där ljuden har sin normala nivå, och gränserna för zoomen (se cameraRig.js). */
+const NORMAL_ZOOM = 70;
+const MIN_ZOOM = 10;
+const MAX_ZOOM = 190;
+
+/**
+ * Hur zoomen påverkar ljudet. Nära är skotten starkare; långt ut hörs mer av
+ * kartan men svagare och dovare. `far` är 0–1 från normal zoom och utåt.
+ */
+export function zoomMix(distance = NORMAL_ZOOM) {
+  const clamp = (t) => Math.min(1, Math.max(0, t));
+  const near = clamp((NORMAL_ZOOM - distance) / (NORMAL_ZOOM - MIN_ZOOM));
+  const far = clamp((distance - NORMAL_ZOOM) / (MAX_ZOOM - NORMAL_ZOOM));
+  return {
+    near, far,
+    gain: 1 + near * 0.35 - far * 0.5,
+    hearing: HEARING_DISTANCE * (1 + far * 0.7),
+    muffle: 1 - far * 0.85,
+  };
+}
+
+/** Slingornas nivå, och hur mycket av dem som hörs på normal zoom (1 = lika mycket som nära). */
+const LOOP_LEVELS = {
+  build: { level: 0.32, normal: 0.5 },
+  fire: { level: 0.5, normal: 0.35 },
+  engine: { level: 0.32, normal: 0.3 },
+};
+const BATTLE_LEVEL = 1.1;
+/** Sekunder mellan uppdateringarna av slingorna. */
+const LOOP_INTERVAL = 0.1;
 /** Sidled (världsenheter från kamerans mitt) där ljudet ligger helt i en högtalare. */
 const PAN_DISTANCE = 40;
 /**
@@ -88,14 +122,29 @@ const SAMPLE_RMS = 0.12;
  * Strikers, Cybrans lasrar och artilleriet har egna klipp från Freesound;
  * övriga vapen bygger på Kenneys klipp. `rate` ändrar tonhöjd, `length`
  * kortar av klippet och `lowpass` tar bort det gälla. Saknas klippen används
- * syntesen.
+ * syntesen. Vapen med bara ett klipp har flera varianter (en lista av
+ * lagerlistor), så att samma skott inte upprepas.
  */
 const SHOT_SAMPLES = {
   // Freesound-klippen (valda för respektive vapen)
-  heavy: [{ set: 'acuBlast', rate: 1, level: 1 }],
-  tank: [{ set: 'tankFire', rate: 1, level: 1, length: 1.2 }],
-  laser: [{ set: 'laserShot', rate: 1, level: 1 }],
-  artillery: [{ set: 'artilleryGun', rate: 1, level: 1, length: 1.4 }],
+  heavy: [
+    [{ set: 'acuBlast', rate: 1, level: 1 }],
+    [{ set: 'acuBlast', rate: 0.9, level: 0.95 }, { set: 'cannon', rate: 1.2, level: 0.2, length: 0.25 }],
+  ],
+  tank: [
+    [{ set: 'tankFire', rate: 1, level: 1, length: 1.2 }],
+    [{ set: 'tankFire', rate: 0.88, level: 0.95, length: 1.3 }, { set: 'cannon', rate: 1.5, level: 0.25, length: 0.2 }],
+    [{ set: 'tankFire', rate: 1.13, level: 0.95, length: 0.9 }, { set: 'impact', rate: 0.6, level: 0.12, length: 0.15 }],
+  ],
+  laser: [
+    [{ set: 'laserShot', rate: 1, level: 1 }],
+    [{ set: 'laserShot', rate: 0.9, level: 0.95 }, { set: 'laserLarge', rate: 1.1, level: 0.15, length: 0.15 }],
+    [{ set: 'laserShot', rate: 1.12, level: 0.95 }],
+  ],
+  artillery: [
+    [{ set: 'artilleryGun', rate: 1, level: 1, length: 1.4 }],
+    [{ set: 'artilleryGun', rate: 0.88, level: 0.95, length: 1.5 }, { set: 'rumble', rate: 1, level: 0.25 }],
+  ],
   // Kenney-klippen
   plasma: [
     { set: 'cannon', rate: 1.9, level: 0.4, length: 0.16 },
@@ -120,6 +169,14 @@ const VOICE_CLIPS = {
 };
 
 const rand = (min, max) => min + Math.random() * (max - min);
+
+/** Dödsexplosionens varianter: klippet, hur fort det spelas och nivån. */
+const DEATH_VARIANTS = [
+  { set: 'death', rate: 1, level: DEATH_LEVEL },
+  { set: 'death', rate: 0.82, level: DEATH_LEVEL },
+  { set: 'bigExplosion', rate: 1.15, level: 0.85 },
+  { set: 'explosion', rate: 0.8, level: 0.85 },
+];
 
 /** En blandad kopia av `list` (Fisher–Yates). */
 function shuffled(list) {
@@ -172,6 +229,16 @@ export function createSound() {
   let ctx = null;
   let master = null;
   let reverbSend = null;
+  let voiceOut = null;
+  /** Skott och slingor går genom den här, som sänks en stund när commandern sprängs. */
+  let duck = null;
+  const volume = loadVolume();
+  const tracker = createAmbienceTracker();
+  /** Slinga -> { gain, muffle, pan }. */
+  const loops = {};
+  let nextLoopUpdate = 0;
+  /** Senast valda variant per ljud, så att samma inte kommer två gånger i rad. */
+  const lastVariant = new Map();
   let noise = null;
   let muted = false;
   const budget = { ...BUDGETS };
@@ -200,6 +267,10 @@ export function createSound() {
   function init(context = null) {
     if (ctx) return;
     ctx = context ?? new AudioContext();
+    if (!context) {
+      // Slingorna ska inte låta när spelet ligger i en bakgrundsflik.
+      document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
+    }
     // Limiter sist i kedjan.
     const limiter = ctx.createDynamicsCompressor();
     // Bara ett skydd mot toppar: hög tröskel, hårt förhållande, snabb återgång.
@@ -211,14 +282,18 @@ export function createSound() {
     limiter.connect(ctx.destination);
     nodes.limiter = limiter;
     master = ctx.createGain();
-    master.gain.value = 0.5;
     master.connect(limiter);
+    voiceOut = ctx.createGain();
+    voiceOut.connect(limiter);
+    applyVolume();
+    duck = ctx.createGain();
+    duck.connect(master);
 
     // Kanaler med egen EQ, så att skott och explosioner får varsin
     // plats i frekvensbilden i stället för att slåss om samma register:
     // - skott: utan djupbas, dämpad gäll diskant, lite lägre
     // - explosioner: basen och lite mindre diskant
-    const chain = (level, filters) => {
+    const chain = (level, filters, to = master) => {
       const input = ctx.createGain();
       input.gain.value = level;
       let node = input;
@@ -231,10 +306,10 @@ export function createSound() {
         node.connect(f);
         node = f;
       }
-      node.connect(master);
+      node.connect(to);
       return input;
     };
-    buses.shot = chain(1, [['highpass', 110], ['peaking', 3500, -4, 1], ['lowpass', 9000]]);
+    buses.shot = chain(1, [['highpass', 110], ['peaking', 3500, -4, 1], ['lowpass', 9000]], duck);
     buses.explosion = chain(1, [['lowshelf', 120, 3], ['highshelf', 4500, -3]]);
 
     // Rumsklang: impulssvar av avklingande stereobrus.
@@ -248,6 +323,8 @@ export function createSound() {
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+
+    for (const [name, create] of Object.entries(LOOPS)) loops[name] = startLoop(create(ctx.sampleRate));
 
     const loading = [];
     for (const [set, names] of Object.entries(SAMPLE_SETS)) {
@@ -267,6 +344,70 @@ export function createSound() {
         .then((buffer) => voiceBuffers.set(text, buffer))
         .catch(() => {}); // talsyntesen tar över
     }
+  }
+
+  /** Volymreglagen och M. */
+  function applyVolume() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (const [node, value] of [[master, volume.effects], [voiceOut, volume.voice]]) {
+      node.gain.setTargetAtTime(muted ? 0 : 0.5 * volumeGain(value), t, 0.015);
+    }
+  }
+
+  /** Startar en tyst slinga; updateLoops sätter nivå och riktning. */
+  function startLoop(data) {
+    const buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
+    buffer.copyToChannel(data, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const muffle = ctx.createBiquadFilter();
+    muffle.type = 'lowpass';
+    muffle.frequency.value = 6000;
+    const pan = ctx.createStereoPanner();
+    src.connect(gain).connect(muffle).connect(pan).connect(duck);
+    src.start();
+    return { gain, muffle, pan };
+  }
+
+  /** Slingornas nivå efter källorna runt kameran (se createAmbienceTracker). */
+  function updateLoops(sources, listener) {
+    const t = ctx.currentTime;
+    const zoom = zoomMix(listener.distance);
+    for (const [name, { level, normal }] of Object.entries(LOOP_LEVELS)) {
+      let power = 0;
+      let side = 0;
+      for (const s of sources[name]) {
+        const near = 1 - Math.hypot(s.x - listener.x, s.z - listener.z) / (HEARING_DISTANCE * 0.6);
+        if (near <= 0) continue;
+        const p = (near * near * s.level) ** 2;
+        power += p;
+        side += p * (s.x - listener.x);
+      }
+      // Fler källor låter mer, men bara upp till ungefär två gånger.
+      const amount = Math.min(2, Math.sqrt(power));
+      const presence = (normal + (1 - normal) * zoom.near) * (1 - zoom.far) ** 2;
+      const loop = loops[name];
+      loop.gain.gain.setTargetAtTime(level * amount * presence, t, 0.15);
+      loop.muffle.frequency.setTargetAtTime(1500 + 7000 * zoom.near, t, 0.15);
+      loop.pan.pan.setTargetAtTime(power > 0 ? Math.max(-0.8, Math.min(0.8, side / power / PAN_DISTANCE)) : 0, t, 0.15);
+    }
+    // Utzoomat blir striden ett dovt muller, efter hur många ljud som startat nyss.
+    const busy = Math.min(1, (load * Math.exp(-(t - loadTime) / 1.5)) / 5);
+    loops.battle.gain.gain.setTargetAtTime(BATTLE_LEVEL * busy * zoom.far, t, 0.5);
+  }
+
+  /** Slumpvis variant 0–(n - 1), men aldrig samma två gånger i rad. */
+  function variant(key, n) {
+    if (n < 2) return 0;
+    const last = lastVariant.get(key);
+    let i = Math.floor(Math.random() * (last === undefined ? n : n - 1));
+    if (last !== undefined && i >= last) i++;
+    lastVariant.set(key, i);
+    return i;
   }
 
   /** RMS över den hörbara delen av ett klipp. */
@@ -291,7 +432,7 @@ export function createSound() {
   function playSample(set, out, t, { rate = 1, level = 1, length = null, lowpass = null }) {
     const list = samples.get(set);
     if (!list?.length) return false;
-    const { buffer, norm } = list[Math.floor(Math.random() * list.length)];
+    const { buffer, norm } = list[variant(set, list.length)];
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.playbackRate.value = rate * rand(0.93, 1.07);
@@ -343,7 +484,7 @@ export function createSound() {
     compressor.ratio.value = 4;
     const g = ctx.createGain();
     g.gain.value = 2.2;
-    src.connect(highpass).connect(lowpass).connect(compressor).connect(g).connect(master);
+    src.connect(highpass).connect(lowpass).connect(compressor).connect(g).connect(voiceOut);
     src.start(t);
   }
 
@@ -351,10 +492,12 @@ export function createSound() {
    * Utgång för ett ljud vid (x, z): styrka, avståndsfilter och stereo efter
    * kamerans mittpunkt, eller null om det är för långt bort för att höras.
    */
-  function output(x, z, listener, volume = 1, wet = 1, { bus = 'shot', key = null, volley = false, seconds = null } = {}) {
+  function output(x, z, listener, volume = 1, wet = 1, { bus = 'shot', key = null, volley = false, seconds = null, floor = 0 } = {}) {
     const dx = x - listener.x;
     const d = Math.hypot(dx, z - listener.z);
-    const near = 1 - d / HEARING_DISTANCE;
+    const zoom = zoomMix(listener.distance);
+    // `floor`: ljudet hörs alltid minst så här nära, var kameran än är.
+    const near = Math.max(floor, 1 - d / zoom.hearing);
     if (near <= 0) return null;
     const now = ctx.currentTime;
 
@@ -382,14 +525,14 @@ export function createSound() {
     loadTime = now;
     const mix = 1 / Math.sqrt(1 + load / LOAD_KNEE);
     const gain = ctx.createGain();
-    const base = near * near * volume * mix;
+    const base = near * near * volume * mix * zoom.gain;
     gain.gain.value = base;
     if (list) {
       list.push({ start: now, end: now + (seconds ?? VOICE_SECONDS[bus] ?? 0.4), gain, base, count: 1, x, z });
     }
     const muffle = ctx.createBiquadFilter();
     muffle.type = 'lowpass';
-    muffle.frequency.value = 600 + 17000 * near * near * near;
+    muffle.frequency.value = 600 + 17000 * near * near * near * zoom.muffle;
     const pan = ctx.createStereoPanner();
     pan.pan.value = Math.max(-1, Math.min(1, dx / PAN_DISTANCE)) * 0.85;
     gain.connect(muffle).connect(pan);
@@ -444,7 +587,8 @@ export function createSound() {
       { bus: 'shot', key: ev.source ?? w.kind, volley: true, seconds: SHOT_VOICE_SECONDS[w.kind] });
     if (!out) return;
     const t = ctx.currentTime;
-    const layers = SHOT_SAMPLES[w.kind] ?? [];
+    const choices = SHOT_SAMPLES[w.kind] ?? [];
+    const layers = Array.isArray(choices[0]) ? choices[variant(w.kind, choices.length)] : choices;
     let played = false;
     for (const layer of layers) {
       if (layer.set && playSample(layer.set, out, t, { ...layer, rate: layer.rate * w.pitch })) played = true;
@@ -527,8 +671,13 @@ export function createSound() {
     const rate = Math.max(0.6, 1.25 - size * 0.25);
     // Dödsexplosionen (JohanDeecke) för enheter och byggnader; artillerigranater
     // har Kenneys kortare explosioner.
-    const set = clip === 'death' ? 'death' : big ? 'bigExplosion' : 'explosion';
-    if (playSample(set, out, t, { rate, level: clip === 'death' ? DEATH_LEVEL : 0.9 })) {
+    const choice = clip === 'death' ? DEATH_VARIANTS[variant('deathVariant', DEATH_VARIANTS.length)]
+      : { set: big ? 'bigExplosion' : 'explosion', rate: 1, level: 0.9 };
+    if (playSample(choice.set, out, t, { rate: rate * choice.rate, level: choice.level })) {
+      // Skrot som slår i marken efteråt.
+      for (let i = Math.floor(rand(0, 1 + size * 1.5)); i > 0; i--) {
+        playSample('impact', out, t + rand(0.25, 0.9), { rate: rand(0.55, 1), level: rand(0.06, 0.16), length: 0.3 });
+      }
       if (big) playSample('rumble', out, t, { rate: 0.9, level: 0.9 });
       return;
     }
@@ -546,6 +695,48 @@ export function createSound() {
       const at = t + rand(0.08, len * 0.9);
       burst(out, at, { filter: 'bandpass', from: rand(1500, 4500), q: 3, length: rand(0.02, 0.05), level: rand(0.04, 0.1) });
     }
+  }
+
+  /**
+   * Commanderns eller kärnans undergång: en skarp smäll, djup bas som sjunker,
+   * två efterslag och ett långt muller. Hörs var kameran än är, och allt annat
+   * dämpas så länge.
+   */
+  function cataclysm(ev, listener) {
+    const out = output(ev.x, ev.z, listener, 1.5, 1.6, { bus: 'explosion', key: 'cataclysm', seconds: 5, floor: 0.75 });
+    if (!out) return;
+    const t = ctx.currentTime;
+    const deep = ev.unit === 'core' ? 0.8 : 1;
+    duck.gain.cancelScheduledValues(t);
+    duck.gain.setTargetAtTime(0.25, t, 0.03);
+    duck.gain.setTargetAtTime(1, t + 1.6, 0.8);
+    burst(out, t, { filter: 'highpass', from: 1800, length: 0.12, level: 0.5 });
+    playSample('bigExplosion', out, t, { rate: 0.62 * deep, level: 1 });
+    playSample('death', out, t + 0.05, { rate: 0.6 * deep, level: 0.7 });
+    playSample('bigExplosion', out, t + 0.45, { rate: 0.5 * deep, level: 0.6 });
+    playSample('rumble', out, t + 0.1, { rate: 0.55 * deep, level: 0.9 });
+    // 90–35 Hz hörs även i laptophögtalare genom övertonerna från den andra tonen.
+    tone(out, t, { type: 'sine', from: 90 * deep, to: 24, length: 2.6, level: 0.75 });
+    tone(out, t, { type: 'triangle', from: 180 * deep, to: 45, length: 1.1, level: 0.3 });
+    burst(out, t + 0.2, { from: 900, to: 60, length: 1.7, level: 0.5, attack: 0.15 });
+    burst(out, t + 1.2, { from: 260, to: 45, length: 1.75, level: 0.6, attack: 0.4 });
+    for (let i = 0; i < 8; i++) {
+      playSample('impact', out, t + rand(0.7, 2.8), { rate: rand(0.4, 0.8), level: rand(0.08, 0.2), length: 0.4 });
+    }
+  }
+
+  /** Signalen när något är klart: två toner uppåt för byggnader, en kort för enheter. */
+  function chime(ev, listener) {
+    const unit = ev.type === 'unitReady';
+    const out = output(ev.x, ev.z, listener, unit ? 1.6 : 2.2, 0.6, { bus: 'explosion', key: ev.type, volley: true, seconds: unit ? 1.2 : 0.5 });
+    if (!out) return;
+    const t = ctx.currentTime;
+    const notes = unit ? [660] : ev.type === 'built' ? [523, 784] : [523, 659, 1047];
+    notes.forEach((f, i) => {
+      tone(out, t + i * 0.11, { type: 'sine', from: f, to: f * 0.998, length: 0.5, level: 0.16, attack: 0.008 });
+      tone(out, t + i * 0.11, { type: 'triangle', from: f * 2, to: f * 1.996, length: 0.22, level: 0.035, attack: 0.004 });
+    });
+    if (!unit) playSample('impact', out, t, { rate: 0.6, level: 0.18, length: 0.25 });
   }
 
   function speak(text) {
@@ -569,6 +760,7 @@ export function createSound() {
     }
     u.rate = 0.95;
     u.pitch = 0.9;
+    u.volume = Math.min(1, volumeGain(volume.voice));
     window.speechSynthesis.speak(u);
   }
 
@@ -586,8 +778,35 @@ export function createSound() {
     get muted() { return muted; },
     toggleMute() {
       muted = !muted;
+      applyVolume();
       if (muted && 'speechSynthesis' in window) window.speechSynthesis.cancel();
       return muted;
+    },
+
+    /** Reglagens lägen, { effects, voice } 0–100. */
+    get volume() { return { ...volume }; },
+    setVolume(change) {
+      Object.assign(volume, change);
+      saveVolume(volume);
+      applyVolume();
+    },
+    /** Spelar ett prov efter att ett reglage ändrats; måste komma från en användarhandling. */
+    async preview(kind) {
+      init();
+      if (kind === 'voice') {
+        this.say('Commander online');
+        return;
+      }
+      await ready;
+      if (!muted) shot({ source: 'striker', x: 0, z: 0 }, { x: 0, z: 0 });
+    },
+
+    /** Uppdaterar slingorna. Anropas varje bildruta; `paused` tystar dem. */
+    updateAmbience(world, listener, { paused = false, isVisible } = {}) {
+      if (!ctx || ctx.currentTime < nextLoopUpdate) return;
+      nextLoopUpdate = ctx.currentTime + LOOP_INTERVAL;
+      const sources = tracker.sources(world, isVisible);
+      updateLoops(paused ? { build: [], fire: [], engine: [] } : sources, listener);
     },
 
     /** Spelar ett klipp ur public/sfx/ som det är (för ljudtestsidan). */
@@ -612,7 +831,7 @@ export function createSound() {
       speak(text);
     },
 
-    /** Spelar ljud för simuleringens händelser. `listener` är kamerans mittpunkt {x, z}. */
+    /** Spelar ljud för simuleringens händelser. `listener` är kamerans mittpunkt och höjd {x, z, distance}. */
     handleEvents(events, listener) {
       if (!ctx || muted) return;
       // Ljudklockan, inte väggklockan: stämmer även vid offline-rendering.
@@ -632,7 +851,11 @@ export function createSound() {
           // Bara artillerigranater och Overcharge som slår ner hörs; direktträffar har inget ljud.
           if (take('explosion')) impact(ev, listener);
         } else if (ev.type === 'death') {
-          if (take('explosion')) explosion(ev, listener);
+          // Commandern och kärnan hörs alltid, även när budgeten är slut.
+          if (ev.unit === 'acu' || ev.unit === 'core') cataclysm(ev, listener);
+          else if (take('explosion')) explosion(ev, listener);
+        } else if (ev.owner === 1 && ['built', 'upgraded', 'enhanced', 'unitReady'].includes(ev.type)) {
+          chime(ev, listener);
         }
       }
     },

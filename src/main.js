@@ -144,6 +144,7 @@ function startGame({ world, camera = null, groups = [] }) {
   const threatPanel = createThreatPanel($('threat'), $('toast'), {
     onDifficulty: (value) => queueCommand(world, { type: 'setDifficulty', owner: PLAYER_ID, value }),
     onSave: saveGame,
+    sound,
   });
 
   /** Sparar spelet som det är just nu; det laddas från startmenyn. */
@@ -323,8 +324,10 @@ function startGame({ world, camera = null, groups = [] }) {
       if (ev.type === 'shieldDown' && ev.owner === PLAYER_ID) threatPanel.toast('Shield down!');
     }
     // Det som händer i dimman hörs inte heller.
+    const listener = { x: view.rig.target.x, z: view.rig.target.z, distance: view.rig.distance };
     measure('sound', () => sound.handleEvents(
-      world.events.filter((ev) => ev.x === undefined || isVisibleAt(world, ev.x, ev.z)), view.rig.target));
+      world.events.filter((ev) => ev.x === undefined || isVisibleAt(world, ev.x, ev.z)), listener));
+    measure('sound', () => sound.updateAmbience(world, listener, { paused: time.paused, isVisible: (x, z) => isVisibleAt(world, x, z) }));
     view.render(world, alpha, selection, time.paused ? 0 : frameSeconds, measure);
 
     const hovered = measure('hover pick', () => ndc && !ui.placing && getEntity(world, view.pickEntityAtNdc(ndc.x, ndc.y)));
@@ -370,7 +373,7 @@ const params = new URLSearchParams(location.search);
 if (import.meta.env.DEV && params.has('quick')) {
   startGame(newGame({ map: maps[0], difficulty: gameConfig.difficulty }));
 } else {
-  showStartMenu($('menu'), maps, { difficulty: gameConfig.difficulty, loadGame }).then((choice) => {
+  showStartMenu($('menu'), maps, { difficulty: gameConfig.difficulty, loadGame, sound }).then((choice) => {
     sound.init(); // Start-klicket är en användarhandling, så ljud får spelas
     startGame(choice.loaded ?? newGame(choice));
   });

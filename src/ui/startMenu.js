@@ -1,6 +1,7 @@
 import { difficultyLabel } from '../sim/director.js';
 import { listSaves, deleteSave } from './saveStore.js';
 import { createMapPreview } from './mapPreview.js';
+import { createVolumeSliders } from './volume.js';
 import { QUALITY_MODES, loadQualityMode, saveQualityMode } from '../render/quality.js';
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -105,7 +106,7 @@ async function showSaves(el, maps, onLoad) {
  * Returnerar ett löfte som löses med { map, difficulty } när spelaren trycker
  * Start, eller { loaded } (det `loadGame(id)` gav). All text är på engelska.
  */
-export function showStartMenu(el, maps, { difficulty = 50, loadGame }) {
+export function showStartMenu(el, maps, { difficulty = 50, loadGame, sound }) {
   const kbd = (keys) => `<kbd>${keys}</kbd>`;
   el.innerHTML = `
     <div class="menu-box">
@@ -136,6 +137,7 @@ export function showStartMenu(el, maps, { difficulty = 50, loadGame }) {
           <input class="menu-slider" type="range" min="0" max="100" step="1" aria-label="Difficulty" />
           <h2 class="menu-section">Graphics <output class="menu-quality-hint"></output></h2>
           <div class="menu-segments menu-quality"></div>
+          <div class="menu-volume"></div>
           <button class="menu-start">Start</button>
         </section>
       </div>
@@ -239,6 +241,8 @@ export function showStartMenu(el, maps, { difficulty = 50, loadGame }) {
     el.querySelector('.menu-quality-hint').textContent = QUALITY_HINTS[mode];
   };
   updateQuality(loadQualityMode());
+
+  createVolumeSliders(el.querySelector('.menu-volume'), sound, 'Sound');
 
   const showLevel = segments(el.querySelector('.menu-levels'), 'Difficulty',
     DIFFICULTIES.map((value) => [value, difficultyLabel(value)]), (value) => {
