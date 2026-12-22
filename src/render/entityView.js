@@ -6,6 +6,7 @@ import { isIdleBuilder, isIdleFactory, getDef, weaponOf } from '../sim/entities.
 import { createModel, createGhost, WRECK_MATERIAL, BUILD_WIRE_MATERIAL, BUILD_EMITTERS, poseBiped, setMarshalGlow } from './models.js';
 import { MARSHAL_MUZZLE } from './marshal.js';
 import { createInstancedBatch } from './instancedUnits.js';
+import { uploadFirst } from './uploadRange.js';
 
 /** Markeringsring, platt på marken. */
 const ringGeometry = new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2);
@@ -93,8 +94,9 @@ function createLineBuffer(max, material) {
       count++;
     },
     end() {
+      lines.visible = count > 0;
       geometry.setDrawRange(0, count * 2);
-      geometry.attributes.position.needsUpdate = true;
+      uploadFirst(geometry.attributes.position, count * 2);
     },
   };
 }
@@ -631,9 +633,11 @@ export function createEntityView(terrain) {
       for (const b of ownBatches.values()) b.end();
       shields.count = shieldCount;
       blipGeometry.setDrawRange(0, blipCount);
-      blipGeometry.attributes.position.needsUpdate = true;
-      shields.instanceMatrix.needsUpdate = true;
-      if (shields.instanceColor) shields.instanceColor.needsUpdate = true;
+      shields.visible = shieldCount > 0;
+      blips.visible = blipCount > 0;
+      uploadFirst(blipGeometry.attributes.position, blipCount);
+      uploadFirst(shields.instanceMatrix, shieldCount);
+      if (shields.instanceColor) uploadFirst(shields.instanceColor, shieldCount);
       // Glöm gångfasen för fiender som inte finns längre.
       for (const [id, w] of enemyWalks) if (w.frame !== walkFrame) enemyWalks.delete(id);
       walkFrame++;

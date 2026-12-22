@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { MATERIALS, prism, chamferBox, mergeByMaterial, namedGroup, box, cylinder, taper, rotated, strut, disc, dish, track, roadWheel, gunBarrel, scaleParts } from './modelParts.js';
+import { MATERIALS, COMBINED, prism, chamferBox, mergeByMaterial, namedGroup, box, cylinder, taper, rotated, strut, disc, dish, track, roadWheel, gunBarrel, scaleParts } from './modelParts.js';
 import units from '../data/units.js';
 import { marshal } from './marshal.js';
 import { buildings } from './buildings.js';
@@ -843,18 +843,14 @@ export function applySurfaceDetail(renderer) {
   const environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
   const uef = createPanelTextures({ seed: 7 });
   const cybran = createPanelTextures({ seed: 13, cut: true });
-  const detail = {
-    armor: uef, armorDark: uef, teamPanel: uef, concrete: uef, tread: uef, steel: uef, steelDark: uef, steelLight: uef, iron: uef, olive: uef, charcoal: uef, ochre: uef, hazard: uef,
-    cybran, cybranDark: cybran, enemyPanel: cybran,
-  };
-  for (const [name, material] of Object.entries(MATERIALS)) {
+  for (const [material, textures] of [[COMBINED.uef, uef], [COMBINED.cybran, cybran], [MATERIALS.exhaustGlow], [MATERIALS.coilGlow]]) {
     material.envMap = environment;
     material.envMapIntensity = 0.7;
-    const textures = detail[name];
     if (textures) {
       material.map = textures.map;
-      material.bumpMap = textures.bump;
       material.bumpScale = 1.2;
+      material.userData.bump = textures.bump;
+      material.bumpMap = textures.bump;
     }
     material.needsUpdate = true;
   }
@@ -891,7 +887,15 @@ const MODEL_SCALE = {
   viper: 1.2,
 };
 
+/** Färdiga modeller per typ; kopiorna delar geometri och material. */
+const templates = new Map();
+
 export function createModel(type) {
+  if (!templates.has(type)) templates.set(type, buildModel(type));
+  return templates.get(type).clone();
+}
+
+function buildModel(type) {
   const group = new THREE.Group();
   group.add(...MODELS[type]());
   const isUnit = type in units && type !== 'acu';

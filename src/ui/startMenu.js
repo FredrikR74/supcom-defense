@@ -1,4 +1,5 @@
 import { difficultyLabel } from '../sim/director.js';
+import { QUALITY_MODES, loadQualityMode, saveQualityMode } from '../render/quality.js';
 
 /**
  * Startmeny: välj karta och svårighetsgrad. Returnerar ett löfte som löses med
@@ -16,10 +17,12 @@ export function showStartMenu(el, maps, { difficulty = 50 } = {}) {
         <span class="menu-difficulty-label"></span>
         <input type="range" min="0" max="100" step="1" />
       </label>
+      <div class="menu-section">Graphics</div>
+      <div class="menu-quality"></div>
       <button class="menu-start">Start</button>
       <div class="menu-help">
         WASD / screen edge: pan · Wheel: zoom · Left-click: select · Right-click: move, attack, repair, reclaim<br />
-        Shift: queue · P: patrol · Ctrl+1–9: set group · 1–9: select group · Delete: sell · Space: pause · +/−: game speed · M: sound
+        Shift: queue · P: patrol · Ctrl+1–9: set group · 1–9: select group · Delete: sell · Space: pause · +/−: game speed · M: sound · G: graphics
       </div>
       <div class="menu-dev"><a href="${import.meta.env.BASE_URL}sfx/CREDITS.txt" target="_blank" rel="noopener">Sound credits</a>${
         import.meta.env.DEV ? ' · Dev: <a href="/sounds.html">Sound test</a> · <a href="/models.html">Models</a>' : ''}</div>
@@ -39,6 +42,18 @@ export function showStartMenu(el, maps, { difficulty = 50 } = {}) {
     });
     if (map === chosen) b.classList.add('menu-map-active');
     mapList.appendChild(b);
+  }
+
+  const qualityRow = el.querySelector('.menu-quality');
+  for (const mode of QUALITY_MODES) {
+    const b = document.createElement('button');
+    b.textContent = mode[0].toUpperCase() + mode.slice(1);
+    b.classList.toggle('menu-quality-active', mode === loadQualityMode());
+    b.addEventListener('click', () => {
+      saveQualityMode(mode);
+      for (const other of qualityRow.children) other.classList.toggle('menu-quality-active', other === b);
+    });
+    qualityRow.appendChild(b);
   }
 
   const showLabel = () => {

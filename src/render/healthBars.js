@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { uploadFirst } from './uploadRange.js';
 import { isRevealed } from '../sim/intel.js';
 
 /**
@@ -79,9 +80,10 @@ export function createHealthBars(capacity = 2048) {
       }
       for (const mesh of [bg, fill]) {
         mesh.count = n;
-        mesh.instanceMatrix.needsUpdate = true;
+        mesh.visible = n > 0;
+        uploadFirst(mesh.instanceMatrix, n);
       }
-      fill.instanceColor.needsUpdate = true;
+      uploadFirst(fill.instanceColor, n);
     },
   };
 }

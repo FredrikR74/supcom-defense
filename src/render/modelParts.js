@@ -43,6 +43,60 @@ export const MATERIALS = {
   enemyPanel: surface({ color: 0xc8201c, metalness: 0.35, roughness: 0.42, emissive: 0x7f1d1d, emissiveIntensity: 0.25 }),
 };
 
+/** Material vars styrka ändras i spelet och därför inte kan bakas in. */
+const DYNAMIC = new Set([MATERIALS.exhaustGlow, MATERIALS.coilGlow]);
+const CYBRAN = new Set([MATERIALS.cybran, MATERIALS.cybranDark, MATERIALS.enemyPanel, MATERIALS.enemyGlow]);
+const BAKED = new Set(Object.values(MATERIALS).filter((m) => !DYNAMIC.has(m)));
+
+/**
+ * Gemensamt material för en hel modell: färg, glöd, råhet och metall ligger i
+ * hörnen (se mergeByMaterial), så att modellen ritas med ett enda anrop.
+ */
+function combinedMaterial() {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec3 glow;
+        attribute vec2 finish;
+        varying vec3 vGlow;
+        varying vec2 vFinish;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vGlow = glow;
+        vFinish = finish;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vGlow;
+        varying vec2 vFinish;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFinish.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vFinish.y;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vGlow;');
+  };
+  material.customProgramCacheKey = () => 'combined';
+  return material;
+}
+
+/** Modellernas gemensamma material, ett per uppsättning paneltexturer. */
+export const COMBINED = { uef: combinedMaterial(), cybran: combinedMaterial() };
+
+/** Bakar in materialets egenskaper i geometrins hörn. */
+function bakeMaterial(geometry, material) {
+  const { color, uv } = geometry.attributes;
+  const glow = new Float32Array(color.count * 3);
+  const finish = new Float32Array(color.count * 2);
+  const e = material.emissive.clone().multiplyScalar(material.emissiveIntensity);
+  // Glödande delar har inga paneler: hela ytan läser samma punkt i texturen.
+  const plain = material.emissiveIntensity >= 0.5 && e.r + e.g + e.b > 0;
+  for (let i = 0; i < color.count; i++) {
+    color.setXYZ(i, color.getX(i) * material.color.r, color.getY(i) * material.color.g, color.getZ(i) * material.color.b);
+    glow.set([e.r, e.g, e.b], i * 3);
+    finish.set([material.roughness, material.metalness], i * 2);
+    if (plain) uv.setXY(i, 0.5, 0.5);
+  }
+  geometry.setAttribute('glow', new THREE.BufferAttribute(glow, 3));
+  geometry.setAttribute('finish', new THREE.BufferAttribute(finish, 2));
+}
+
 /** Så högt upp från modelldelens botten som den bakade markskuggan når. */
 const SHADE_HEIGHT = 0.55;
 
@@ -104,14 +158,17 @@ export function chamferBox(w, h, d, material, x, y, z, c = 0.03) {
 }
 
 /**
- * Slår ihop alla meshar i `parts` med samma material till en mesh per material,
- * så att en detaljerad modell bara kostar några få draw calls.
+ * Slår ihop alla meshar i `parts` till en enda mesh med ett gemensamt material
+ * (utom de få material som ändras i spelet), så att en detaljerad modell bara
+ * kostar ett draw call per rörlig del.
  */
 export function mergeByMaterial(parts) {
   const holder = new THREE.Group();
   holder.add(...parts);
   holder.updateMatrixWorld(true);
   const byMaterial = new Map();
+  let shared = COMBINED.uef;
+  holder.traverse((o) => { if (o.isMesh && CYBRAN.has(o.material)) shared = COMBINED.cybran; });
   const bottom = new THREE.Box3().setFromObject(holder).min.y;
   holder.traverse((o) => {
     if (!o.isMesh) return;
@@ -121,10 +178,13 @@ export function mergeByMaterial(parts) {
       if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
     }
     g.clearGroups();
+    g.computeVertexNormals(); // hörnen delas inte, så ytorna blir plana utan flatShading
     boxProjectUVs(g);
     bakeShading(g, bottom);
-    if (!byMaterial.has(o.material)) byMaterial.set(o.material, []);
-    byMaterial.get(o.material).push(g);
+    const material = BAKED.has(o.material) ? shared : o.material;
+    if (material === shared) bakeMaterial(g, o.material);
+    if (!byMaterial.has(material)) byMaterial.set(material, []);
+    byMaterial.get(material).push(g);
   });
   return [...byMaterial].map(([material, geometries]) => new THREE.Mesh(mergeGeometries(geometries), material));
 }

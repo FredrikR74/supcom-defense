@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { uploadFirst } from './uploadRange.js';
 import { getHeight } from '../sim/terrain.js';
 import { isVisibleAt } from '../sim/intel.js';
 import { projectileHeight } from '../sim/systems/combat.js';
@@ -196,9 +197,9 @@ function createParticles(texture, capacity, blending, { depthTest = true } = {})
       }
       list = next;
       geometry.setDrawRange(0, n);
-      geometry.attributes.position.needsUpdate = true;
-      geometry.attributes.rgba.needsUpdate = true;
-      geometry.attributes.size.needsUpdate = true;
+      uploadFirst(geometry.attributes.position, n);
+      uploadFirst(geometry.attributes.rgba, n);
+      uploadFirst(geometry.attributes.size, n);
     },
   };
 }
@@ -267,8 +268,9 @@ function createGroundMarks(texture, capacity, darken) {
         mesh.setColorAt(i, c.copy(k.color).multiplyScalar(strength));
       });
       mesh.count = list.length;
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor.needsUpdate = true;
+      mesh.visible = mesh.count > 0;
+      uploadFirst(mesh.instanceMatrix, mesh.count);
+      uploadFirst(mesh.instanceColor, mesh.count);
     },
   };
 }
@@ -477,8 +479,9 @@ export function createCombatView(terrain, capacity = 2048) {
       for (const [mesh, n] of [[orbCore, counts.orb], [orbHalo, counts.orb], [orbTail, counts.orb],
         [beamCore, counts.beam], [beamHalo, counts.beam], [shells, counts.shell]]) {
         mesh.count = n;
-        mesh.instanceMatrix.needsUpdate = true;
-        mesh.instanceColor.needsUpdate = true;
+        mesh.visible = n > 0;
+        uploadFirst(mesh.instanceMatrix, n);
+        uploadFirst(mesh.instanceColor, n);
       }
 
       fire.update(frameSeconds);

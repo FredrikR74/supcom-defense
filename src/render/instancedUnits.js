@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createModel, poseLeg } from './models.js';
 import { getIconTexture } from './icons.js';
+import { uploadFirst } from './uploadRange.js';
 
 /** Strategisk ikonstorlek i pixlar (samma som de egna ikonerna, se ICON_SCALE i icons.js). */
 const ICON_PIXELS = 31;
@@ -107,14 +108,15 @@ export function createInstancedBatch(type, { capacity = 2048, material = null, s
     end() {
       for (const p of parts) {
         p.count = count;
-        p.instanceMatrix.needsUpdate = true;
+        p.visible = count > 0;
+        uploadFirst(p.instanceMatrix, count);
         // Three.js cachar avgränsningssfären vid första plockningen. Enheterna
         // rör sig och nya tillkommer, så den måste räknas om, annars missar klicken.
         p.boundingSphere = null;
         p.boundingBox = null;
       }
       iconGeometry.setDrawRange(0, count);
-      iconGeometry.attributes.position.needsUpdate = true;
+      uploadFirst(iconGeometry.attributes.position, count);
     },
 
     setStrategic(strategic) {

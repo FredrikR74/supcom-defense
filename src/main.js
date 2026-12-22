@@ -6,6 +6,7 @@ import { acuRespawnIn } from './sim/acu.js';
 import { isVisibleAt } from './sim/intel.js';
 import { createFixedStep } from './loop.js';
 import { createRenderer } from './render/renderer.js';
+import { QUALITY_MODES, loadQualityMode, saveQualityMode } from './render/quality.js';
 import { createCameraInput } from './input/cameraInput.js';
 import { createBuildInput } from './input/buildInput.js';
 import { createSelectionInput } from './input/selection.js';
@@ -59,7 +60,7 @@ function startGame({ map, difficulty }) {
   const world = createWorld({ seed: 1, map, config: { difficulty } });
   // Tillåt längre frames vid hög spelhastighet, annars hinner simuleringen inte med.
   const step = createFixedStep(TICK_SECONDS, { maxFrameSeconds: 1 });
-  const view = createRenderer(canvas, world);
+  const view = createRenderer(canvas, world, { quality: loadQualityMode() });
   const cameraInput = createCameraInput(canvas, view.rig, view.pickGround);
   const debug = createDebugOverlay($('debug'));
   const profiler = createFrameProfiler();
@@ -201,6 +202,13 @@ function startGame({ map, difficulty }) {
     if (e.key === '+' || e.code === 'NumpadAdd') time.speed = Math.min(SPEEDS.length - 1, time.speed + 1);
     if (e.key === '-' || e.code === 'NumpadSubtract') time.speed = Math.max(0, time.speed - 1);
     if (e.code === 'KeyM') threatPanel.toast(sound.toggleMute() ? 'Sound off' : 'Sound on');
+    // G = nästa grafiknivå.
+    if (e.code === 'KeyG') {
+      const mode = QUALITY_MODES[(QUALITY_MODES.indexOf(view.quality.mode) + 1) % QUALITY_MODES.length];
+      view.setQuality(mode);
+      saveQualityMode(mode);
+      threatPanel.toast(`Graphics: ${mode[0].toUpperCase()}${mode.slice(1)}`);
+    }
     // Felsökning: F7 = debugruta, F8 = blockerade rutor, F9 = flödesfältet.
     if (e.code === 'F7') {
       e.preventDefault();
@@ -251,6 +259,7 @@ function startGame({ map, difficulty }) {
     const { ticks, alpha } = step.advance(gameSeconds);
     measure('sim', () => { for (let i = 0; i < ticks; i++) tickWorld(world); });
 
+    view.trackFrame(frameSeconds);
     // Begränsa så att en lång frame (t.ex. efter en bakgrundsflik) inte ger ett jättehopp.
     cameraInput.update(Math.min(frameSeconds, 0.1));
     selectionInput.prune();
@@ -293,6 +302,7 @@ function startGame({ map, difficulty }) {
       const cursor = ndc && view.pickAtNdc(ndc.x, ndc.y);
       debug.update(world, frameSeconds, [
         ...profiler.report().map(([name, ms]) => `${name.padEnd(15)}${ms.toFixed(1)} ms`),
+        `gfx ${view.quality.mode} (${view.quality.level})`,
         `zoom ${view.rig.distance.toFixed(0)}${view.isStrategic() ? ' (strategic)' : ''}`,
         cursor
           ? `mouse ${cursor.x.toFixed(1)}, ${cursor.z.toFixed(1)}  h ${cursor.y.toFixed(2)}`

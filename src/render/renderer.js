@@ -12,6 +12,8 @@ import { PLAYER_ID } from '../sim/constants.js';
 import { createNoBuildZones } from './noBuildZones.js';
 import { createLighting } from './lighting.js';
 import { createFogOfWar } from './fogOfWar.js';
+import { createQualityControl } from './quality.js';
+import { COMBINED } from './modelParts.js';
 import { isVisibleAt, isDetected } from '../sim/intel.js';
 import { raycastTerrain, isInsideMap, getHeight } from '../sim/terrain.js';
 
@@ -23,11 +25,10 @@ export const STRATEGIC_DISTANCE = 110;
  */
 export const ICON_FADE_DISTANCE = 70;
 
-export function createRenderer(canvas, world) {
+export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } = {}) {
   const { map, terrain } = world;
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: qualityMode !== 'low', powerPreference: 'high-performance' });
   applySurfaceDetail(renderer);
 
   const scene = new THREE.Scene();
@@ -51,7 +52,7 @@ export function createRenderer(canvas, world) {
   const markers = createMapMarkers(map, terrain);
   scene.add(markers.meshes, markers.icons);
   const fog = createFogOfWar(terrain.size);
-  for (const material of [...ground.materials, ...props.children.map((m) => m.material), ...markers.materials]) fog.apply(material);
+  for (const material of new Set([...ground.materials, ...props.children.map((m) => m.material), ...markers.materials])) fog.apply(material);
   const entities = createEntityView(terrain);
   scene.add(entities.meshes, entities.icons, entities.overlay);
   const pathDebug = createPathDebug(terrain);
@@ -76,7 +77,24 @@ export function createRenderer(canvas, world) {
     camera.updateProjectionMatrix();
   }
   window.addEventListener('resize', resize);
-  resize();
+
+  const quality = createQualityControl(qualityMode);
+  let frameCount = 0;
+  function applyQuality() {
+    const { pixelRatio, shadowSize, bump } = quality.level;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatio));
+    if (shadowSize) lighting.setShadowSize(shadowSize);
+    for (const material of [COMBINED.uef, COMBINED.cybran, ground.materials[0]]) {
+      const map = bump ? material.userData.bump : null;
+      if (material.bumpMap === map) continue;
+      material.bumpMap = map;
+      material.needsUpdate = true;
+    }
+    frameCount = 0;
+    resize();
+  }
+  applyQuality();
+  renderer.shadowMap.autoUpdate = false;
 
   const pickGround = (ray) => {
     const p = raycastTerrain(terrain, ray.origin, ray.direction);
@@ -192,8 +210,14 @@ export function createRenderer(canvas, world) {
       pathDebug.update(world);
       markers.setStrategic(strategic);
       // Skuggor bara när modellerna syns; i den strategiska vyn är de för små.
-      lighting.sun.castShadow = !strategic;
-      if (!strategic) lighting.follow(rig.target, Math.min(rig.distance * 1.15 + 6, 130));
+      const { shadowSize, shadowInterval } = quality.level;
+      const shadows = !strategic && shadowSize > 0;
+      if (lighting.sun.castShadow !== shadows) frameCount = 0;
+      lighting.sun.castShadow = shadows;
+      if (shadows && frameCount++ % shadowInterval === 0) {
+        lighting.follow(rig.target, Math.min(rig.distance * 1.15 + 6, 130));
+        renderer.shadowMap.needsUpdate = true;
+      }
       const fade = THREE.MathUtils.clamp((rig.distance - ICON_FADE_DISTANCE) / (STRATEGIC_DISTANCE - ICON_FADE_DISTANCE), 0, 1);
       entities.setStrategic(strategic, fade);
       // Händelser (skott, träffar, explosioner) blir effekter och töms sedan.
@@ -206,6 +230,15 @@ export function createRenderer(canvas, world) {
       healthBars.group.visible = !strategic;
       if (!strategic) measure('render: health bars', () => healthBars.update(world, camera, (e) => entities.labelAnchor(e)));
       measure('render: gpu', () => renderer.render(scene, camera));
+    },
+    /** Anropas med verklig tid per bildruta, så att autoläget kan anpassa grafiken. */
+    trackFrame(seconds) {
+      if (quality.frame(seconds)) applyQuality();
+    },
+    get quality() { return { mode: quality.mode, level: quality.level.name }; },
+    setQuality(mode) {
+      quality.setMode(mode);
+      applyQuality();
     },
     /** Antal draw calls och trianglar i senaste bildrutan. */
     stats() {

@@ -3,7 +3,6 @@ import * as THREE from 'three';
 /** Riktning mot solen: från sydväst, så att sidorna mot kameran är belysta. */
 const SUN_DIRECTION = new THREE.Vector3(-70, 88, 52).normalize();
 const SUN_DISTANCE = 220;
-const SHADOW_MAP_SIZE = 2048;
 
 /**
  * Solen, himmelsljuset och skuggorna, samma i spelet och i modellvisaren.
@@ -17,7 +16,6 @@ export function createLighting(scene, renderer) {
   scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x4a4030, 1.25));
   const sun = new THREE.DirectionalLight(0xfff0d6, 2.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.04;
   sun.shadow.camera.near = 1;
@@ -29,9 +27,19 @@ export function createLighting(scene, renderer) {
   const up = new THREE.Vector3().crossVectors(SUN_DIRECTION, right);
   const center = new THREE.Vector3();
   let extent = 0;
+  let mapSize = 2048;
+  sun.shadow.mapSize.set(mapSize, mapSize);
 
   return {
     sun,
+    /** Skuggkartans sida i pixlar. */
+    setShadowSize(size) {
+      if (size === mapSize) return;
+      mapSize = size;
+      sun.shadow.mapSize.set(size, size);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    },
     /** Lägger skuggorna runt `target` med halva bredden `half` (världsenheter). */
     follow(target, half) {
       // Storleken ändras i steg, så att skuggorna inte kryper medan man zoomar.
@@ -41,7 +49,7 @@ export function createLighting(scene, renderer) {
         Object.assign(sun.shadow.camera, { left: -size, right: size, top: size, bottom: -size });
         sun.shadow.camera.updateProjectionMatrix();
       }
-      const texel = (2 * size) / SHADOW_MAP_SIZE;
+      const texel = (2 * size) / mapSize;
       const snap = (axis) => Math.round(target.dot(axis) / texel) * texel;
       center.copy(right).multiplyScalar(snap(right))
         .addScaledVector(up, snap(up))

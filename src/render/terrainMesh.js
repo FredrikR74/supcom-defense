@@ -109,12 +109,15 @@ function createDetailTextures(renderer) {
   const texture = (canvas, srgb) => {
     const t = new THREE.CanvasTexture(canvas);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
   return { map: texture(colorCanvas, true), bump: texture(bumpCanvas, false) };
 }
+
+/** Sidan på markens block, i rutor. */
+const CHUNK_SIZE = 32;
 
 /** Hur många världsenheter detaljtexturen täcker. */
 const DETAIL_SIZE = 7;
@@ -198,7 +201,7 @@ function createMapEdge(terrain, depth = 7) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
 }
 
 export function createTerrainMesh(terrain, renderer, { seed = 1, look = {}, wrecks = [], core = null } = {}) {
@@ -224,21 +227,25 @@ export function createTerrainMesh(terrain, renderer, { seed = 1, look = {}, wrec
     }
   }
 
-  const indices = [];
-  for (let z = 0; z < size; z++) {
-    for (let x = 0; x < size; x++) {
-      const a = z * n + x;
-      const b = a + 1;
-      const c = a + n;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+  /** Trianglarna för rutorna från (x0, z0) till (x1, z1). */
+  const cellIndices = (x0, z0, x1, z1) => {
+    const out = [];
+    for (let z = z0; z < z1; z++) {
+      for (let x = x0; x < x1; x++) {
+        const a = z * n + x;
+        const b = a + 1;
+        const c = a + n;
+        const d = c + 1;
+        out.push(a, c, b, b, c, d);
+      }
     }
-  }
+    return out;
+  };
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
+  geometry.setIndex(cellIndices(0, 0, size, size));
   geometry.computeVertexNormals();
 
   // Hörnfärgen är marken (gräs, torrt gräs, jord, ljung); `surface` säger hur
@@ -278,19 +285,39 @@ export function createTerrainMesh(terrain, renderer, { seed = 1, look = {}, wrec
   geometry.setAttribute('surface', new THREE.BufferAttribute(surface, 2));
 
   const detail = createDetailTextures(renderer);
-  const material = new THREE.MeshStandardMaterial({
+  // Marken är matt, så det enklare Lambert-ljuset ser likadant ut och är mycket billigare.
+  const material = new THREE.MeshLambertMaterial({
     vertexColors: true,
     map: detail.map,
     bumpMap: detail.bump,
     bumpScale: 1.4,
-    roughness: 0.95,
   });
+  material.userData.bump = detail.bump;
   patchTerrainShader(material, palette);
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  const corner = new THREE.Vector3();
   const edge = createMapEdge(terrain);
   const group = new THREE.Group();
-  group.add(mesh, edge);
+  group.add(edge);
+  // Marken delas i block som delar hörn, så att bara de som syns (eller kastar
+  // skugga in i bilden) ritas.
+  for (let z0 = 0; z0 < size; z0 += CHUNK_SIZE) {
+    for (let x0 = 0; x0 < size; x0 += CHUNK_SIZE) {
+      const x1 = Math.min(size, x0 + CHUNK_SIZE);
+      const z1 = Math.min(size, z0 + CHUNK_SIZE);
+      const chunk = new THREE.BufferGeometry();
+      for (const [name, attribute] of Object.entries(geometry.attributes)) chunk.setAttribute(name, attribute);
+      chunk.setIndex(cellIndices(x0, z0, x1, z1));
+      const bounds = new THREE.Box3();
+      for (let z = z0; z <= z1; z++) {
+        for (let x = x0; x <= x1; x++) bounds.expandByPoint(corner.set(x, heights[z * n + x], z));
+      }
+      chunk.boundingBox = bounds;
+      chunk.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+      const mesh = new THREE.Mesh(chunk, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  }
   return { group, materials: [material, edge.material] };
 }

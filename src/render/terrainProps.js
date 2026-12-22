@@ -12,6 +12,9 @@ import { trailDistance } from './terrainMesh.js';
  * Basplatån, spawnpunkterna och fyndigheterna hålls fria.
  */
 
+/** Sidan på områdena som naturen delas in i vid ritning. */
+const AREA_SIZE = 32;
+
 /** Slår ihop delar till en geometri med vertexfärg per del. */
 function coloredGeometry(parts) {
   return mergeGeometries(parts.map(([geometry, color]) => {
@@ -204,25 +207,33 @@ export function createTerrainProps(map, terrain) {
   const tint = new THREE.Color();
   for (const [name, kind] of Object.entries(kinds)) {
     if (kind.items.length === 0) continue;
-    const material = new THREE.MeshStandardMaterial({
+    const material = new THREE.MeshLambertMaterial({
       vertexColors: true,
       flatShading: name !== 'grass',
-      roughness: 0.9,
       side: kind.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
     });
-    const mesh = new THREE.InstancedMesh(kind.geometry, material, kind.items.length);
-    kind.items.forEach((it, i) => {
-      q.setFromAxisAngle(up, it.rot);
-      matrix.compose(pos.set(it.x, it.y, it.z), q, scale.setScalar(it.scale));
-      mesh.setMatrixAt(i, matrix);
-      // Lite olika nyans på varje exemplar.
-      const v = 0.85 + rng.next() * 0.3;
-      mesh.setColorAt(i, tint.setRGB(v, v * (0.95 + rng.next() * 0.1), v));
-    });
-    mesh.name = name;
-    mesh.receiveShadow = true;
-    mesh.castShadow = name !== 'grass'; // tofsarna är för små för att synas som skugga
-    group.add(mesh);
+    // En mesh per område av kartan, så att det som är utanför bilden inte ritas.
+    const areas = new Map();
+    for (const it of kind.items) {
+      const key = `${Math.floor(it.x / AREA_SIZE)},${Math.floor(it.z / AREA_SIZE)}`;
+      if (!areas.has(key)) areas.set(key, []);
+      areas.get(key).push(it);
+    }
+    for (const items of areas.values()) {
+      const mesh = new THREE.InstancedMesh(kind.geometry, material, items.length);
+      items.forEach((it, i) => {
+        q.setFromAxisAngle(up, it.rot);
+        matrix.compose(pos.set(it.x, it.y, it.z), q, scale.setScalar(it.scale));
+        mesh.setMatrixAt(i, matrix);
+        // Lite olika nyans på varje exemplar.
+        const v = 0.85 + rng.next() * 0.3;
+        mesh.setColorAt(i, tint.setRGB(v, v * (0.95 + rng.next() * 0.1), v));
+      });
+      mesh.name = name;
+      mesh.receiveShadow = true;
+      mesh.castShadow = name !== 'grass'; // tofsarna är för små för att synas som skugga
+      group.add(mesh);
+    }
   }
   return group;
 }
