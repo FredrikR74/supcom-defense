@@ -15,6 +15,9 @@ import { trailDistance } from './terrainMesh.js';
 /** Sidan på områdena som naturen delas in i vid ritning. */
 const AREA_SIZE = 32;
 
+/** Trädens storlek: små, så att maskinerna och bergen känns stora. */
+const TREE_SCALE = 0.62;
+
 /** Slår ihop delar till en geometri med vertexfärg per del. */
 function coloredGeometry(parts) {
   return mergeGeometries(parts.map(([geometry, color]) => {
@@ -174,7 +177,7 @@ export function createTerrainProps(map, terrain) {
     if (steepHere) {
       // Berg: stenblock och enstaka granar på sluttningarna.
       if (r < 0.08) place('rock', x, z, 0.8 + rng.next() * 1.8, 0.25);
-      else if (r < 0.12) place('pine', x, z, 0.7 + rng.next() * 0.7, 0.1);
+      else if (r < 0.12) place('pine', x, z, (0.7 + rng.next() * 0.7) * TREE_SCALE, 0.1);
       continue;
     }
     if (!clear(x, z)) {
@@ -188,11 +191,11 @@ export function createTerrainProps(map, terrain) {
     }
     const f = forest(x, z);
     const foothill = nearSteep(x, z, 3);
-    if ((f > 0.75 && r < 0.12) || (foothill && r < 0.14)) {
-      place(rng.next() < 0.6 ? 'pine' : 'broadleaf', x, z, 0.8 + rng.next() * 0.8);
-    } else if (r < 0.05 + (f > 0.65 ? 0.05 : 0) + (foothill ? 0.04 : 0)) {
-      place(look.heather && rng.next() < 0.6 ? 'heather' : 'bush', x, z, 0.8 + rng.next() * 0.9);
-    } else if (r < 0.065 + (foothill ? 0.04 : 0)) {
+    if ((f > 0.75 && r < 0.17) || (foothill && r < 0.17)) {
+      place(rng.next() < 0.6 ? 'pine' : 'broadleaf', x, z, (0.8 + rng.next() * 0.8) * TREE_SCALE);
+    } else if (r < 0.03 + (f > 0.65 ? 0.05 : 0) + (foothill ? 0.04 : 0)) {
+      place(look.heather && rng.next() < 0.6 ? 'heather' : 'bush', x, z, 0.6 + rng.next() * 0.6);
+    } else if (r < 0.042 + (foothill ? 0.05 : 0)) {
       place('rock', x, z, 0.3 + rng.next() * 0.7, 0.2);
     } else if (r < 0.32) {
       place('grass', x, z, 0.8 + rng.next() * 0.6, 0);

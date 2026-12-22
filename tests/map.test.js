@@ -128,7 +128,23 @@ describe('Highlands', () => {
   it('bergsryggen delar det norra fältet', () => {
     const w = createWorld({ map });
     const [ridge] = map.terrain.ridges;
-    expect(isBlockedCell(w, cellIndex(w, ridge.x1, (ridge.z1 + ridge.z2) / 2))).toBe(true);
+    // Ryggen slingrar sig, så prova hela sträckan: det går inte att ta sig tvärs över den.
+    const [x0, x1, z0, z1] = [ridge.x1 - 22, ridge.x1 + 22, ridge.z1 + 6, ridge.z2 - 6];
+    const reached = new Set();
+    const queue = [];
+    const visit = (x, z) => {
+      const i = cellIndex(w, x, z);
+      if (x < x0 || x > x1 || z < z0 || z > z1 || reached.has(i) || isBlockedCell(w, i)) return;
+      reached.add(i);
+      queue.push([x, z]);
+    };
+    for (let z = z0; z <= z1; z++) visit(x0, z);
+    while (queue.length) {
+      const [x, z] = queue.pop();
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) visit(x + dx, z + dz);
+    }
+    expect(reached.size).toBeGreaterThan(200);
+    for (let z = z0; z <= z1; z++) expect(reached.has(cellIndex(w, x1, z))).toBe(false);
   });
 
   it('har massa ute på fältet, utanför alla dalar', () => {
@@ -145,5 +161,28 @@ describe('Highlands', () => {
       expect(e.mass).toBeGreaterThan(0);
       expect(isBlockedCell(w, cellIndex(w, e.x, e.z))).toBe(false);
     }
+  });
+});
+
+describe('naturliga berg', () => {
+  const map = maps.find((m) => m.id === 'highlands');
+
+  it('är desamma varje gång, så att sparade spel stämmer', () => {
+    expect(createTerrainForMap(map).heights).toEqual(createTerrainForMap(map).heights);
+  });
+
+  it('håller basplatån helt platt', () => {
+    const terrain = createTerrainForMap(map);
+    const { radius, height } = map.terrain.plateau;
+    for (let a = 0; a < 12; a++) {
+      const r = radius - 2;
+      expect(getHeight(terrain, map.core.x + Math.sin(a) * r, map.core.z + Math.cos(a) * r)).toBe(height);
+    }
+  });
+
+  it('huvuddalen är tät: bara passagen leder in till kärnan', () => {
+    const closed = { ...map, terrain: { ...map.terrain, ring: { ...map.terrain.ring, gaps: [] } } };
+    const w = createWorld({ map: closed });
+    for (const s of map.spawns) expect(Number.isFinite(w.flow.dist[cellIndex(w, s.x, s.z)])).toBe(false);
   });
 });

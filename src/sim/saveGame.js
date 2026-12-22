@@ -1,7 +1,7 @@
 import { createWorld } from './world.js';
 import { getDef } from './entities.js';
 import { updateIntelGrids } from './intel.js';
-import { computeFlowField } from './pathing.js';
+import { computeFlowField, cellIndex } from './pathing.js';
 import { markOccupancy } from './placement.js';
 
 /**
@@ -53,7 +53,32 @@ export function restoreWorld(save, maps) {
   world.pathDirty = state.pathDirty;
   updateIntelGrids(world);
   world.flow = computeFlowField(world);
+  freeStuckUnits(world);
   return world;
+}
+
+/**
+ * Kartans berg kan ha ändrats sedan spelet sparades. Markenheter som nu står
+ * inne i ett berg flyttas till närmaste ruta med väg till kärnan.
+ */
+function freeStuckUnits(world) {
+  const n = world.terrain.size;
+  for (const e of world.entities) {
+    if (e.kind !== 'unit' || getDef(e.type).air || !world.steep[cellIndex(world, e.x, e.z)]) continue;
+    let best = Infinity;
+    let to = null;
+    for (let i = 0; i < n * n; i++) {
+      if (!Number.isFinite(world.flow.dist[i])) continue;
+      const x = (i % n) + 0.5;
+      const z = Math.floor(i / n) + 0.5;
+      const d = (x - e.x) ** 2 + (z - e.z) ** 2;
+      if (d < best) {
+        best = d;
+        to = { x, z };
+      }
+    }
+    if (to) Object.assign(e, to, { prevX: to.x, prevZ: to.z });
+  }
 }
 
 /**

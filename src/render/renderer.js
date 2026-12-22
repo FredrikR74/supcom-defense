@@ -87,6 +87,7 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
   function applyQuality() {
     const { pixelRatio, shadowSize, bump, simple, effects } = quality.level;
     combat.setDetail(effects);
+    entities.setTrackMarks(!simple);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatio));
     if (shadowSize) lighting.setShadowSize(shadowSize);
     for (const mesh of props.children) if (mesh.name === 'grass') mesh.visible = !simple;

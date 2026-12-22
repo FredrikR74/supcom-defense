@@ -126,6 +126,7 @@ export function createTerrainForMap(map) {
     peaks: map.terrain.peaks ?? null,
     ridges: map.terrain.ridges ?? null,
     mountainHeight: map.terrain.mountainHeight,
+    natural: map.terrain.natural ?? null,
   });
 }
 

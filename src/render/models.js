@@ -864,7 +864,7 @@ export function applySurfaceDetail(renderer) {
 export const WRECK_MATERIAL = new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 1, metalness: 0.2 });
 
 /** Alla enheter utom commandern ritas mindre, så att Marshal och fabrikerna känns enorma. */
-const UNIT_SCALE = 0.82;
+export const UNIT_SCALE = 0.82;
 
 /**
  * Modellskala per typ: T2-enheter är tydligt större än T1-enheterna med samma

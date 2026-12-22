@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { getHeight } from '../sim/terrain.js';
 import { createIcon, getIconTexture } from './icons.js';
 import { INTEL } from '../sim/intel.js';
+import { createTrackMarks } from './trackMarks.js';
 import { createBuildReveal } from './buildReveal.js';
 import { getEntity, isIdleBuilder, isIdleFactory, getDef, weaponOf } from '../sim/entities.js';
-import { createModel, createGhost, WRECK_MATERIAL, BUILD_EMITTERS, poseBiped, setMarshalGlow } from './models.js';
+import { createModel, createGhost, WRECK_MATERIAL, BUILD_EMITTERS, poseBiped, setMarshalGlow, UNIT_SCALE } from './models.js';
 import { MARSHAL_MUZZLE } from './marshal.js';
 import { createInstancedBatch } from './instancedUnits.js';
 import { uploadFirst } from './uploadRange.js';
@@ -168,6 +169,9 @@ export function createEntityView(terrain) {
   /** Strategisk vy och ikonernas opacitet just nu (se setStrategic). */
   let strategicMode = false;
   let iconOpacity = 0;
+  const groundY = (x, z) => getHeight(terrain, x, z);
+  const trackMarks = createTrackMarks(groundY, UNIT_SCALE);
+  overlay.add(trackMarks.mesh);
   /** Var byggstrålarna träffar just nu, och byggnader som blev klara i den här bildrutan (för gnistor). */
   const buildContacts = [];
   const finished = [];
@@ -341,7 +345,6 @@ export function createEntityView(terrain) {
   overlay.add(nano);
   let nanoTime = 0;
 
-  const groundY = (x, z) => getHeight(terrain, x, z);
   const fitRingToGround = fitRingToGroundWith(groundY);
 
   function create(entity) {
@@ -591,6 +594,7 @@ export function createEntityView(terrain) {
           const b = batchFor(e.type);
           const { x, z } = lerpPos(e, alpha);
           const y = groundY(x, z);
+          trackMarks.follow(e, x, z);
           b.add(e.id, x, y, z, e.heading, enemyWalk(e.id, x, z, frameSeconds));
           instancedPos.set(e.id, { x, y, z, top: b.top });
           if (e.shieldUntil > world.tick && shieldCount < SHIELD_CAPACITY) {
@@ -644,6 +648,7 @@ export function createEntityView(terrain) {
           v.turret.position.x -= Math.sin(angle) * back;
           v.turret.position.z -= Math.cos(angle) * back;
         }
+        if (e.kind === 'unit') trackMarks.follow(e, x, z);
         if (e.kind === 'unit') ownBatchFor(e.type).add(e.id, x, y, z, v.mesh.rotation.y, null, v.mesh);
         v.icon.position.set(x, y + 1, z);
         v.ring.visible = selection.has(e.id);
@@ -660,6 +665,7 @@ export function createEntityView(terrain) {
         bubble.material.dispose();
         bubbles.delete(id);
       }
+      trackMarks.update(frameSeconds);
       for (const b of batches.values()) b.end();
       for (const b of ownBatches.values()) b.end();
       shields.count = shieldCount;
@@ -753,6 +759,8 @@ export function createEntityView(terrain) {
 
     buildContacts,
     finished,
+    /** Bandspåren stängs av på de lägre grafiknivåerna. */
+    setTrackMarks: trackMarks.setEnabled,
 
     /** Eldrörets mynning för ett 'fire'-event från en egen enhet eller byggnad (världspunkt), annars null. */
     muzzleOf(ev) {

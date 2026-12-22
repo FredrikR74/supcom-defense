@@ -77,3 +77,20 @@ describe('sparade spel', () => {
     expect(() => encode({ f: () => 1 })).toThrow();
   });
 });
+
+describe('sparningar från före en kartändring', () => {
+  it('flyttar enheter som hamnat inne i ett berg till mark med väg till kärnan', () => {
+    const map = maps.find((m) => m.id === 'highlands');
+    const world = createWorld({ map });
+    const acu = world.entities.find((e) => e.type === 'acu');
+    const n = world.terrain.size;
+    const i = world.steep.findIndex((s, k) => s && Math.abs((k % n) - 128) < 40 && k > n * 150);
+    Object.assign(acu, { x: (i % n) + 0.5, z: Math.floor(i / n) + 0.5 });
+    const loaded = restoreWorld(JSON.parse(JSON.stringify(saveWorld(world))), maps);
+    const moved = loaded.entities.find((e) => e.id === acu.id);
+    const cell = Math.floor(moved.z) * n + Math.floor(moved.x);
+    expect(loaded.steep[cell]).toBe(0);
+    expect(Number.isFinite(loaded.flow.dist[cell])).toBe(true);
+    expect(Math.hypot(moved.x - acu.x, moved.z - acu.z)).toBeLessThan(25);
+  });
+});

@@ -1,4 +1,5 @@
 import { createRng } from './rng.js';
+import { erode } from './erosion.js';
 
 /**
  * Terräng som höjdkarta: (size + 1)² hörnpunkter, en ruta = 1 världsenhet.
@@ -90,16 +91,49 @@ function insideRidge(x, z, ridge) {
  * Hur mycket berg som står i (x, z): { m } 0..1 för själva berget och { skirt }
  * 0..1 för förbergen runt det. `rings` är bergsringar (se insideRing),
  * `peaks` ({x, z, radius}) fristående berg och `ridges` raka bergsryggar
- * (se insideRidge). `inside` är hur långt in i berget punkten ligger.
+ * (se insideRidge).
  */
-function mountainMask(x, z, { rings, peaks, ridges }) {
+function mountainMask(x, z, mountains) {
+  const inside = mountainInside(x, z, mountains);
+  return {
+    m: smoothstep(clamp01(inside / SLOPE)),
+    skirt: smoothstep(clamp01((inside + SKIRT) / SKIRT)),
+  };
+}
+
+/** Hur långt in i närmaste berg punkten ligger (negativt utanför). */
+function mountainInside(x, z, { rings, peaks, ridges }) {
   let inside = -Infinity;
   for (const ring of rings) inside = Math.max(inside, insideRing(x, z, ring));
   for (const p of peaks) inside = Math.max(inside, p.radius - Math.hypot(x - p.x, z - p.z));
   for (const r of ridges) inside = Math.max(inside, insideRidge(x, z, r));
-  return {
-    m: smoothstep(clamp01(inside / SLOPE)),
-    skirt: smoothstep(clamp01((inside + SKIRT) / SKIRT)),
+  return inside;
+}
+
+/**
+ * Som mountainMask, men med slingrande fot, spetsiga krön i stället för platta
+ * och en höjd som varierar längs kedjan. Nära passagerna är formen orörd.
+ */
+function createNaturalShape(size, rng, mountains, warp) {
+  const warpX = createValueNoise(size, 26, rng);
+  const warpZ = createValueNoise(size, 26, rng);
+  const edge = createValueNoise(size, 9, rng);
+  const tall = createValueNoise(size, 34, rng);
+  const gates = mountains.rings.flatMap((ring) => (ring.gaps ?? []).map((gap) => {
+    const a = gap.angle * Math.PI / 180;
+    return { x: ring.x + Math.sin(a) * ring.radius, z: ring.z + Math.cos(a) * ring.radius, r: gap.width / 2 + 5 };
+  }));
+  return (x, z) => {
+    let free = 1;
+    for (const g of gates) free = Math.min(free, smoothstep(clamp01((Math.hypot(x - g.x, z - g.z) - g.r) / 12)));
+    const dx = (warpX(x, z) * 2 - 1) * warp * free;
+    const dz = (warpZ(x, z) * 2 - 1) * warp * free;
+    const inside = mountainInside(x + dx, z + dz, mountains) + (edge(x, z) * 2 - 1) * 2.2 * free;
+    const crest = 0.72 * smoothstep(clamp01(inside / 7)) + 0.28 * clamp01(inside / 12);
+    return {
+      m: crest * (0.8 + 0.5 * tall(x, z)),
+      skirt: smoothstep(clamp01((inside + SKIRT) / SKIRT)),
+    };
   };
 }
 
@@ -108,10 +142,13 @@ function mountainMask(x, z, { rings, peaks, ridges }) {
  * en cirkel för basen och tonar över till kullarna inom `blend` enheter.
  * `ring` (en bergsring), `rings`, `peaks` och `ridges` lägger till berg (se
  * mountainMask) med höjden `mountainHeight`; deras branta sidor gör dem oframkomliga.
+ * `natural` ({ warp, droplets }) ger oregelbundna berg: foten slingrar sig upp till
+ * `warp` rutor, höjden varierar längs kedjan och regnvatten har skurit raviner.
+ * Passagerna behåller sin plats och bredd.
  */
 export function generateTerrain({
   size, seed, hillHeight = 8, plateau = null, ring = null, rings = null, peaks = null, ridges = null,
-  mountainHeight = 16,
+  mountainHeight = 16, natural = null,
 }) {
   const rng = createRng(seed);
   const octaves = OCTAVES.map((o) => ({ ...o, sample: createValueNoise(size, o.cell, rng) }));
@@ -120,8 +157,12 @@ export function generateTerrain({
   const hasMountains = mountains.rings.length + mountains.peaks.length + mountains.ridges.length > 0;
   const ridged = hasMountains ? createRidgedNoise(size, rng) : null;
 
+  const shape = ridged && natural ? createNaturalShape(size, rng, mountains, natural.warp) : null;
+
   const n = size + 1;
   const heights = new Float32Array(n * n);
+  /** Hur mycket vattnet får ändra marken i varje hörn (bara berg och förberg). */
+  const erodible = shape ? new Float32Array(n * n) : null;
   for (let z = 0; z < n; z++) {
     for (let x = 0; x < n; x++) {
       let h = 0;
@@ -137,13 +178,19 @@ export function generateTerrain({
           h = plateau.height + (h - plateau.height) * t;
         }
       }
-      if (ridged) {
+      if (shape) {
+        const { m, skirt } = shape(x, z);
+        h += mountainHeight * (m * (0.62 + 0.6 * ridged(x, z)) + skirt * SKIRT_HEIGHT);
+        const flat = plateau ? smoothstep(clamp01((Math.hypot(x - plateau.x, z - plateau.z) - plateau.radius) / plateau.blend)) : 1;
+        erodible[z * n + x] = skirt * flat;
+      } else if (ridged) {
         const { m, skirt } = mountainMask(x, z, mountains);
         h += mountainHeight * (m * (0.7 + 0.55 * ridged(x, z)) + skirt * SKIRT_HEIGHT);
       }
       heights[z * n + x] = h;
     }
   }
+  if (erodible) erode(heights, n, erodible, rng, natural.droplets);
   return { size, heights };
 }
 

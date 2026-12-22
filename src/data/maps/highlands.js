@@ -15,7 +15,9 @@ export default {
   terrain: {
     hillHeight: 4,
     plateau: { radius: 16, blend: 10, height: 4 },
-    mountainHeight: 15,
+    mountainHeight: 18,
+    /** Oregelbundna berg med raviner (se generateTerrain). */
+    natural: { warp: 5, droplets: 42000 },
     /** Huvuddalen runt basen (mitt i kärnan) med passagen rakt norrut. */
     ring: { radius: 44, width: 22, gaps: [{ angle: 180, width: 14 }] },
     /** Sidodalarna, var och en med en öppning mot norr. */
@@ -24,7 +26,7 @@ export default {
       { x: 206, z: 92, radius: 30, width: 16, gaps: [{ angle: 180, width: 12 }] },
     ],
     /** Bergsryggen som delar det norra fältet i två vägar. */
-    ridges: [{ x1: 128, z1: 26, x2: 128, z2: 96, width: 12 }],
+    ridges: [{ x1: 128, z1: 34, x2: 128, z2: 88, width: 13 }],
     /** Fristående berg i söder. */
     peaks: [
       { x: 28, z: 212, radius: 13 },

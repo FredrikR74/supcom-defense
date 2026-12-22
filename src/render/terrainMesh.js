@@ -134,8 +134,8 @@ function patchTerrainShader(material, colors) {
     shader.uniforms.snowColor = { value: colors.snow };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec2 surface;
-        varying vec2 vSurface;
+        attribute vec3 surface;
+        varying vec3 vSurface;
         varying vec3 vGround;
         varying vec3 vGroundNormal;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -144,7 +144,7 @@ function patchTerrainShader(material, colors) {
         vGroundNormal = normal;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec2 vSurface;
+        varying vec3 vSurface;
         varying vec3 vGround;
         varying vec3 vGroundNormal;
         uniform vec3 rockColor;
@@ -174,7 +174,7 @@ function patchTerrainShader(material, colors) {
         float rocky = smoothstep(0.38, 0.62, vSurface.x + ragged);
         vec3 land = mix(soil, stone, rocky);
         float snowy = smoothstep(0.4, 0.62, vSurface.y + ragged * 0.8);
-        diffuseColor.rgb = mix(land, snowColor * mix(1.0, fine, 0.3), snowy);`);
+        diffuseColor.rgb = mix(land, snowColor * mix(1.0, fine, 0.3), snowy) * vSurface.z;`);
   };
   material.customProgramCacheKey = () => 'terrain';
 }
@@ -257,11 +257,12 @@ export function createTerrainMesh(terrain, renderer, { seed = 1, look = {}, wrec
   geometry.computeVertexNormals();
 
   // Hörnfärgen är marken (gräs, torrt gräs, jord, ljung); `surface` säger hur
-  // mycket klippa och snö som ska blandas in per pixel (se patchTerrainShader).
+  // mycket klippa och snö som ska blandas in per pixel (se patchTerrainShader) och
+  // hur ljus ytan är: raviner är mörkare och åsar ljusare.
   const { smoothstep, clamp } = THREE.MathUtils;
   const normals = geometry.getAttribute('normal');
   const colors = new Float32Array(n * n * 3);
-  const surface = new Float32Array(n * n * 2);
+  const surface = new Float32Array(n * n * 3);
   const c = new THREE.Color();
   for (let z = 0; z < n; z++) {
     for (let x = 0; x < n; x++) {
@@ -285,12 +286,15 @@ export function createTerrainMesh(terrain, renderer, { seed = 1, look = {}, wrec
       colors.set([c.r, c.g, c.b], i * 3);
       const steep = clamp((1 - normals.getY(i)) * 3.4, 0, 1);
       const altitude = clamp((rel - 6) / 8, 0, 1);
-      surface[i * 2] = Math.max(steep, altitude * 0.8);
-      surface[i * 2 + 1] = smoothstep(heights[i], snowLine, snowLine + 3) * (1 - steep * 0.6);
+      surface[i * 3] = Math.max(steep, altitude * 0.8);
+      surface[i * 3 + 1] = smoothstep(heights[i], snowLine, snowLine + 3) * (1 - steep * 0.6);
+      let around = 0;
+      for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) around += heights[clamp(z + dz, 0, size) * n + clamp(x + dx, 0, size)];
+      surface[i * 3 + 2] = 1 - clamp((around / 4 - heights[i]) * 0.22, -0.16, 0.38);
     }
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute('surface', new THREE.BufferAttribute(surface, 2));
+  geometry.setAttribute('surface', new THREE.BufferAttribute(surface, 3));
 
   const detail = createDetailTextures(renderer);
   // Marken är matt, så det enklare Lambert-ljuset ser likadant ut och är mycket billigare.
