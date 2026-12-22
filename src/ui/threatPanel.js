@@ -4,10 +4,10 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 
 /**
  * Panel uppe till höger: överlevd tid, fiendens tryck just nu (och hur det växer),
- * antal fiender och ett reglage för svårighetsgrad (0–100). Visar också korta
+ * antal fiender, ett reglage för svårighetsgrad (0–100) och en knapp som sparar spelet. Visar också korta
  * notiser. All text är på engelska.
  */
-export function createThreatPanel(el, toastEl, { onDifficulty }) {
+export function createThreatPanel(el, toastEl, { onDifficulty, onSave }) {
   el.innerHTML = `
     <div class="threat-title"></div>
     <div class="threat-status"></div>
@@ -16,7 +16,8 @@ export function createThreatPanel(el, toastEl, { onDifficulty }) {
     <label class="threat-difficulty">
       <span class="threat-difficulty-label"></span>
       <input type="range" min="0" max="100" step="1" />
-    </label>`;
+    </label>
+    <button class="threat-save" title="Ctrl+S">Save game</button>`;
   const title = el.querySelector('.threat-title');
   const status = el.querySelector('.threat-status');
   const enemies = el.querySelector('.threat-enemies');
@@ -29,6 +30,12 @@ export function createThreatPanel(el, toastEl, { onDifficulty }) {
   slider.addEventListener('input', () => {
     label.textContent = `Difficulty ${slider.value} · ${difficultyLabel(Number(slider.value))}`;
     onDifficulty(Number(slider.value));
+  });
+
+  const saveButton = el.querySelector('.threat-save');
+  saveButton.addEventListener('click', () => {
+    saveButton.blur(); // annars trycker mellanslag (paus) på knappen igen
+    onSave();
   });
 
   let toastTimer = null;

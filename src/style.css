@@ -418,7 +418,18 @@ html, body {
 .threat-difficulty { display: block; margin-top: 6px; }
 .threat-difficulty-label { display: block; color: #e5e7eb; font-weight: 600; }
 .threat-difficulty input { width: 100%; accent-color: #facc15; }
-
+.threat-save {
+  width: 100%;
+  margin-top: 6px;
+  padding: 4px 0;
+  font: 600 12px system-ui, sans-serif;
+  color: #e5e7eb;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.threat-save:hover { border-color: #93c5fd; }
 
 /* Notis mitt på skärmen */
 #toast {
@@ -684,6 +695,20 @@ html, body {
 .menu-map-active { border-color: #4ade80; box-shadow: 0 0 0 1px #4ade80 inset; }
 .menu-map-name { font-weight: 700; }
 .menu-map-desc { font-size: 12px; color: #9ca3af; }
+.menu-save-list { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; }
+.menu-save { display: flex; gap: 6px; }
+.menu-save-load { flex: 1; min-width: 0; }
+.menu-save-delete {
+  width: 70px;
+  font-size: 12px;
+  color: #9ca3af;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.menu-save-delete:hover { color: #fecaca; border-color: #ef4444; }
+.menu-save-error { margin-top: 6px; font-size: 12px; color: #fca5a5; }
 .menu-quality { display: flex; gap: 6px; }
 .menu-quality button {
   flex: 1;

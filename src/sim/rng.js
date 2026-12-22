@@ -27,5 +27,9 @@ export function createRng(seed) {
     getState() {
       return state;
     },
+    /** Fortsätter från ett tillstånd från `getState` (sparade spel). */
+    setState(value) {
+      state = value >>> 0;
+    },
   };
 }

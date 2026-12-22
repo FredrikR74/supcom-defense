@@ -37,6 +37,7 @@ export function createCameraInput(canvas, rig, pickGround) {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyS' && (e.ctrlKey || e.metaKey)) return; // sparar spelet
     if (KEY_DIRS[e.code]) {
       keys.add(e.code);
       e.preventDefault();
