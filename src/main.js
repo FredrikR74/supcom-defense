@@ -82,6 +82,11 @@ function startGame({ world, camera = null, groups = [] }) {
 
   const gpuWarning = $('gpu-warning');
   gpuWarning.hidden = !view.gpu.software;
+  // Windows reservdrivrutin: oftast har webbläsaren tappat kontakten med grafikkortet, och då räcker en omstart.
+  if (/basic render/i.test(view.gpu.name)) {
+    gpuWarning.querySelector('span').textContent = 'The browser has lost contact with your graphics card, so the game will be slow. ' +
+      'Restart the whole browser (in Chrome: open chrome://restart). If that does not help, restart the computer and update the graphics driver.';
+  }
   gpuWarning.querySelector('button').addEventListener('click', () => { gpuWarning.hidden = true; });
 
   const selection = new Set();
