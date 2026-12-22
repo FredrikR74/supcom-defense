@@ -394,12 +394,16 @@ export function createCombatView(terrain, capacity = 2048) {
     group,
 
     /** Skapar effekter för händelser från simuleringen. */
-    handleEvents(events) {
+    handleEvents(events, muzzleOf = () => null) {
       for (const ev of events) {
         const color = OWNER_COLORS[ev.owner] ?? DEFAULT_COLOR;
         const y = ground(ev.x, ev.z);
         if (ev.type === 'fire') {
-          fire.spawn({ x: ev.x, y: y + ev.y, z: ev.z, color: tint.copy(color).lerp(WHITE, 0.5).clone(), from: 0.7, to: 1.1, life: 0.08 });
+          const muzzle = muzzleOf(ev);
+          const at = muzzle ?? { x: ev.x, y: y + ev.y, z: ev.z };
+          const big = muzzle ? 1.7 : 1;
+          fire.spawn({ x: at.x, y: at.y, z: at.z, color: tint.copy(color).lerp(WHITE, 0.5).clone(), from: 0.7 * big, to: 1.1 * big, life: 0.08 * big });
+          if (muzzle) smoke.spawn({ x: at.x, y: at.y, z: at.z, vy: 0.5, color: SMOKE_END, from: 0.4, to: 1.2, life: 0.8, alpha: 0.35 });
         } else if ((ev.type === 'hit' || ev.type === 'miss') && ev.ballistic) {
           explode(ev.x, ev.z, 0.55, { dusty: true });
         } else if ((ev.type === 'hit' || ev.type === 'miss') && ev.overcharge) {

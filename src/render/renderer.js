@@ -199,7 +199,7 @@ export function createRenderer(canvas, world) {
       // Händelser (skott, träffar, explosioner) blir effekter och töms sedan.
       measure('render: effects', () => {
         // Skott, träffar och explosioner i dimman syns inte (som i FA).
-        combat.handleEvents(world.events.filter((ev) => ev.x === undefined || isVisibleAt(world, ev.x, ev.z)));
+        combat.handleEvents(world.events.filter((ev) => ev.x === undefined || isVisibleAt(world, ev.x, ev.z)), entities.muzzleOf);
         world.events.length = 0;
         combat.update(world, alpha, frameSeconds);
       });

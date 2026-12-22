@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { createModel, poseBiped } from '../src/render/models.js';
+import { MARSHAL_MUZZLE } from '../src/render/marshal.js';
 import units from '../src/data/units.js';
 import structures from '../src/data/structures.js';
 
@@ -36,5 +37,21 @@ describe('modeller', () => {
       expect(part.position.distanceTo(rest[name]), name).toBeLessThan(1e-6);
       expect(Math.abs(part.rotation.x), name).toBeLessThan(1e-6);
     }
+  });
+
+  it('commanderns mynningspunkt ligger vid kanonens främre ände', () => {
+    const parts = partsOf(createModel('acu'));
+    const box = new THREE.Box3().setFromObject(parts.gun, true);
+    expect(Math.abs(MARSHAL_MUZZLE[2] - box.max.z)).toBeLessThan(0.12);
+    expect(box.clone().expandByScalar(0.12).containsPoint(new THREE.Vector3(...MARSHAL_MUZZLE))).toBe(true);
+  });
+
+  it('rekylen drar kanonen bakåt och släpper tillbaka den', () => {
+    const parts = partsOf(createModel('acu'));
+    const rest = parts.gun.position.clone();
+    poseBiped(parts, 0, 0, 1);
+    expect(parts.gun.position.z).toBeLessThan(rest.z - 0.2);
+    poseBiped(parts, 0, 0, 0);
+    expect(parts.gun.position.distanceTo(rest)).toBeLessThan(1e-6);
   });
 });

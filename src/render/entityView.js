@@ -3,7 +3,8 @@ import { getHeight } from '../sim/terrain.js';
 import { createIcon, getIconTexture } from './icons.js';
 import { INTEL } from '../sim/intel.js';
 import { isIdleBuilder, isIdleFactory, getDef, weaponOf } from '../sim/entities.js';
-import { createModel, createGhost, WRECK_MATERIAL, BUILD_WIRE_MATERIAL, BUILD_EMITTERS, poseBiped } from './models.js';
+import { createModel, createGhost, WRECK_MATERIAL, BUILD_WIRE_MATERIAL, BUILD_EMITTERS, poseBiped, setMarshalGlow } from './models.js';
+import { MARSHAL_MUZZLE } from './marshal.js';
 import { createInstancedBatch } from './instancedUnits.js';
 
 /** Markeringsring, platt på marken. */
@@ -126,8 +127,9 @@ function animateWalk(walk, x, z, frameSeconds) {
   if (frameSeconds <= 0) return;
   const moving = dist / frameSeconds > 0.3;
   walk.amp += ((moving ? 1 : 0) - walk.amp) * Math.min(1, frameSeconds * 8);
-  walk.phase += dist * 4.2;
-  poseBiped(walk.parts, walk.phase, walk.amp);
+  walk.phase += dist * walk.stride;
+  walk.recoil = Math.max(0, walk.recoil - frameSeconds * 3.5);
+  poseBiped(walk.parts, walk.phase, walk.amp, walk.recoil);
 }
 
 /**
@@ -148,6 +150,8 @@ export function createEntityView(terrain) {
   const shieldMatrix = new THREE.Matrix4();
   const shieldColor = new THREE.Color();
   let shieldTime = 0;
+  /** Hur starkt Marshals utblås glöder (0–1), utjämnat. */
+  let exhaust = 0;
   /** id -> { mesh, icon, ring, top } där `top` är meshens höjd över marken. */
   const views = new Map();
   /** Byggorder-objekt -> spökmodell för köade byggen som inte påbörjats. */
@@ -370,7 +374,7 @@ export function createEntityView(terrain) {
     idleIcon.visible = false;
     overlay.add(idleIcon);
     const parts = mesh.userData.movable;
-    const walk = parts?.legL ? { parts, phase: 0, amp: 0, x: null, z: null } : null;
+    const walk = parts?.legL ? { parts, phase: 0, amp: 0, recoil: 0, stride: entity.type === 'acu' ? 3.1 : 4.2, x: null, z: null } : null;
     views.set(entity.id, { type: entity.type, mesh, icon, ring, top, idleIcon, wire, walk, turret: mesh.getObjectByName('turret') });
   }
 
@@ -533,6 +537,7 @@ export function createEntityView(terrain) {
       blipCount = 0;
       shieldTime += frameSeconds;
       let shieldCount = 0;
+      const fired = new Set(world.events.filter((ev) => ev.type === 'fire' && ev.source === 'acu').map((ev) => ev.owner));
       for (const e of world.entities) {
         if (e.kind === 'wreck') {
           const b = wreckBatchFor(e.type);
@@ -583,7 +588,16 @@ export function createEntityView(terrain) {
         const y = groundY(x, z);
         v.mesh.position.set(x, y, z);
         if (e.heading !== undefined) v.mesh.rotation.y = e.heading;
-        if (v.walk) animateWalk(v.walk, x, z, frameSeconds);
+        if (v.walk) {
+          if (e.type === 'acu' && fired.has(e.owner)) v.walk.recoil = 1;
+          animateWalk(v.walk, x, z, frameSeconds);
+        }
+        if (e.type === 'acu') {
+          // Utblåsen glöder upp medan den bygger; spolarna laddar inför nästa skott.
+          exhaust += ((e.buildJob ? 1 : 0) - exhaust) * Math.min(1, frameSeconds * 4);
+          const charge = e.targetId ? Math.max(0, 1 - Math.max(0, e.weaponCooldown ?? 0) * 2) : 0;
+          setMarshalGlow(exhaust, Math.max(charge, v.walk.recoil));
+        }
         updateBubble(e, x, y, z);
         // Tornets vinkel är i världen; på en enhet är tornet ett barn till den roterade kroppen.
         if (v.wire) {
@@ -700,6 +714,16 @@ export function createEntityView(terrain) {
       let obj = hit?.object;
       while (obj && obj.userData.entityId === undefined) obj = obj.parent;
       return obj?.userData.entityId ?? null;
+    },
+
+    /** Kanonmynningen för ett 'fire'-event från commandern (världspunkt), annars null. */
+    muzzleOf(ev) {
+      if (ev.source !== 'acu') return null;
+      for (const v of views.values()) {
+        if (v.type !== 'acu' || Math.hypot(v.mesh.position.x - ev.x, v.mesh.position.z - ev.z) > 2) continue;
+        return new THREE.Vector3(...MARSHAL_MUZZLE).applyEuler(v.mesh.rotation).add(v.mesh.position);
+      }
+      return null;
     },
 
     /** Världspunkt för entitetens mitt (där den renderas just nu). */
