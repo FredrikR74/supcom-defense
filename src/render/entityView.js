@@ -7,10 +7,12 @@ import { createBuildReveal } from './buildReveal.js';
 import { getEntity, isIdleBuilder, isIdleFactory, getDef, weaponOf } from '../sim/entities.js';
 import { createModel, createGhost, WRECK_MATERIAL, BUILD_EMITTERS, poseBiped, setMarshalGlow, UNIT_SCALE } from './models.js';
 import { MARSHAL_MUZZLE } from './marshal.js';
+import { MUZZLES, barrelIndex, restingMuzzles, salvoOf } from './muzzles.js';
 import { createInstancedBatch } from './instancedUnits.js';
 import { uploadFirst } from './uploadRange.js';
 
 /** Markeringsring, platt på marken. */
+const UP = new THREE.Vector3(0, 1, 0);
 const ringGeometry = new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2);
 /**
  * Markeringsringen ligger på marken med djuptest, så att den del som är bakom
@@ -596,7 +598,7 @@ export function createEntityView(terrain) {
           const y = groundY(x, z);
           trackMarks.follow(e, x, z);
           b.add(e.id, x, y, z, e.heading, enemyWalk(e.id, x, z, frameSeconds));
-          instancedPos.set(e.id, { x, y, z, top: b.top });
+          instancedPos.set(e.id, { x, y, z, top: b.top, type: e.type, heading: e.heading });
           if (e.shieldUntil > world.tick && shieldCount < SHIELD_CAPACITY) {
             const left = (e.shieldUntil - world.tick) / 10;
             const pulse = 0.85 + 0.15 * Math.sin(shieldTime * 6 + e.id);
@@ -763,8 +765,20 @@ export function createEntityView(terrain) {
     setTrackMarks: trackMarks.setEnabled,
 
     /** Eldrörets mynning för ett 'fire'-event från en egen enhet eller byggnad (världspunkt), annars null. */
-    muzzleOf(ev) {
+    muzzleOf(ev, shot = 0, spread = 0) {
       const v = views.get(ev.sourceId);
+      const type = v?.type ?? instancedPos.get(ev.sourceId)?.type;
+      if (MUZZLES[type]) {
+        const i = barrelIndex(MUZZLES[type].length, salvoOf(type), shot, spread);
+        if (v) {
+          const part = v.turret ?? v.mesh;
+          part.updateWorldMatrix(true, false);
+          return part.localToWorld(new THREE.Vector3(...MUZZLES[type][i]));
+        }
+        // Fiender ritas som instanser: tornet står i viloläge.
+        const at = instancedPos.get(ev.sourceId);
+        return restingMuzzles(type)[i].clone().applyAxisAngle(UP, at.heading ?? 0).add(at);
+      }
       if (!v) return null;
       if (v.type === 'acu') return new THREE.Vector3(...MARSHAL_MUZZLE).applyEuler(v.mesh.rotation).add(v.mesh.position);
       if (!v.turret) return null;

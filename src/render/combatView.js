@@ -1,5 +1,7 @@
 import { BURN_SECONDS } from '../ui/ambience.js';
 import * as THREE from 'three';
+import { createBolts, boltColor, boltStyle, OVERCHARGE_BOLT } from './bolts.js';
+import { salvoOf } from './muzzles.js';
 import { createShells, shellStyle } from './shells.js';
 import { uploadFirst } from './uploadRange.js';
 import { getHeight } from '../sim/terrain.js';
@@ -13,34 +15,6 @@ const OWNER_COLORS = {
 const DEFAULT_COLOR = new THREE.Color(0xffffff);
 const WHITE = new THREE.Color(0xffffff);
 const SHIELD_FLASH = new THREE.Color(0x93c5fd);
-
-/**
- * Hur varje vapens skott ser ut (efter skyttens typ):
- * - orb: UEF:s plasma, ett glödande klot med en kort svans (`scale` = storlek)
- * - beam: Cybrans lasrar, en tunn ljus stråle
- */
-/** ACU:ns Overcharge (se sim/overcharge.js). */
-const OVERCHARGE_STYLE = { kind: 'orb', scale: 3.2 };
-
-const PROJECTILE_STYLES = {
-  striker: { kind: 'orb', scale: 1 },
-  pointDefense: { kind: 'orb', scale: 1.25 },
-  acu: { kind: 'orb', scale: 1.7 },
-  mechMarine: { kind: 'orb', scale: 0.65 },
-  snoop: { kind: 'orb', scale: 0.55 },
-  archer: { kind: 'orb', scale: 0.7 },
-  mantis: { kind: 'beam', scale: 1 },
-  hunter: { kind: 'beam', scale: 1 },
-  mole: { kind: 'beam', scale: 0.7 },
-  pillar: { kind: 'orb', scale: 1.15 },
-  mongoose: { kind: 'orb', scale: 0.6 },
-  riptide: { kind: 'orb', scale: 0.7 },
-  skyBoxer: { kind: 'orb', scale: 0.8 },
-  pointDefenseT2: { kind: 'orb', scale: 1.4 },
-  rhino: { kind: 'beam', scale: 1.3 },
-  wagner: { kind: 'beam', scale: 1.4 },
-};
-const defaultStyle = (owner) => ({ kind: owner === 2 ? 'beam' : 'orb', scale: 1 });
 
 function canvasTexture(size, draw) {
   const canvas = document.createElement('canvas');
@@ -336,7 +310,7 @@ function createDebris(capacity, ground) {
 
 /**
  * Projektiler och effekter från simuleringens händelser:
- * - UEF:s plasma: glödande klot med kort svans; Cybrans lasrar: tunna strålar;
+ * - plasma och laser: se bolts.js;
  *   artillerigranater och missiler: se shells.js
  * - mynningsblixtar, gnistor vid träff
  * - explosioner i lager: blixt, eldklot som stiger och mörknar, gnistor som
@@ -346,24 +320,13 @@ function createDebris(capacity, ground) {
 export function createCombatView(terrain, capacity = 2048) {
   const group = new THREE.Group();
 
-  const additive = (opacity) => new THREE.MeshBasicMaterial({
-    transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
-  });
-  /** Instansierad mesh med färg per instans. */
-  function instanced(geometry, material, count) {
-    const mesh = new THREE.InstancedMesh(geometry, material, count);
-    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
-    mesh.count = 0;
-    mesh.frustumCulled = false;
-    group.add(mesh);
-    return mesh;
-  }
-  // Plasma: kärna, halo och svans. Laser: tunn kärna och halo.
-  const orbCore = instanced(new THREE.IcosahedronGeometry(0.09, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), capacity);
-  const orbHalo = instanced(new THREE.IcosahedronGeometry(0.22, 1), additive(0.45), capacity);
-  const orbTail = instanced(new THREE.ConeGeometry(0.075, 1.7, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.85), additive(0.35), capacity);
-  const beamCore = instanced(new THREE.BoxGeometry(0.035, 0.035, 1.7), new THREE.MeshBasicMaterial({ toneMapped: false }), capacity);
-  const beamHalo = instanced(new THREE.BoxGeometry(0.13, 0.13, 1.9), additive(0.35), capacity);
+  const bolts = createBolts(capacity);
+  group.add(bolts.mesh);
+  /** Skytt -> antal skott, så att enheter med två pipor växlar mellan dem. */
+  const shots = new Map();
+  /** Projektil -> punkten där den ritas starta (pipans mynning). */
+  const starts = new WeakMap();
+  let muzzleOf = () => null;
   let trailTimer = 0;
 
   // Glöden testas inte mot djupet: stora eldklot nära marken skulle annars
@@ -615,17 +578,35 @@ export function createCombatView(terrain, capacity = 2048) {
   }
 
   const ahead = new THREE.Vector3();
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
   const pos = new THREE.Vector3();
-  const scale = new THREE.Vector3();
-  const tint = new THREE.Color();
+  const end = new THREE.Vector3();
 
-  function place(mesh, i, s, color) {
-    m.compose(pos, q, scale.setScalar(s));
-    mesh.setMatrixAt(i, m);
-    mesh.setColorAt(i, color);
+  /** Svagt sken på marken i skottets färg. */
+  function boltLight(x, z, owner, strength, from, life) {
+    groundGlow.spawn({ x, y: ground(x, z) + 0.05, z, color: boltColor(owner).clone().multiplyScalar(strength), from, to: from * 0.75, life });
+  }
+
+  /** Träff av plasma eller laser: ett sken och gnistor i skottets färg, större för tyngre vapen. */
+  function boltImpact(x, y, z, owner, style) {
+    const color = boltColor(owner);
+    const s = style.width / 0.085; // stridsvagnens skott = 1
+    fire.spawn({ x, y, z, color: WHITE, endColor: color, from: 0.3 + 0.25 * s, to: 0.5 + 0.5 * s, life: 0.09 + 0.03 * s });
+    fire.spawn({ x, y, z, color, from: 0.5 + 0.4 * s, to: 0.7 + 0.9 * s, life: 0.16 + 0.07 * s, alpha: 0.7 });
+    for (let i = 0; i < amount(3 + 4 * s); i++) {
+      const a = Math.random() * Math.PI * 2;
+      const speed = rand(1.5, 4) * Math.sqrt(s);
+      fire.spawn({
+        x, y, z, vx: Math.cos(a) * speed, vy: rand(1, 3.5) * Math.sqrt(s), vz: Math.sin(a) * speed, gravity: -10, drag: 1,
+        color: WHITE, endColor: color, from: 0.1 + 0.04 * s, to: 0.04, life: rand(0.18, 0.4),
+      });
+    }
+    if (style.kind !== 'heavy') return;
+    const g = ground(x, z);
+    shockwaves.spawn({ x, y: g + 0.07, z, color, from: 0.3, to: 1.7 * s, life: 0.28 });
+    boltLight(x, z, owner, 0.4, 2.2 * s, 0.3);
+    for (let i = 0; i < amount(4); i++) {
+      smoke.spawn({ x, y, z, vx: rand(-0.7, 0.7), vy: rand(0.4, 1), vz: rand(-0.7, 0.7), drag: 1.5, color: SMOKE_END, from: 0.4, to: rand(0.9, 1.4), life: rand(0.7, 1.2), alpha: 0.3 });
+    }
   }
 
   return {
@@ -658,7 +639,8 @@ export function createCombatView(terrain, capacity = 2048) {
     },
 
     /** Skapar effekter för händelser från simuleringen. */
-    handleEvents(events, muzzleOf = () => null) {
+    handleEvents(events, findMuzzle = () => null) {
+      muzzleOf = findMuzzle;
       for (const ev of events) {
         const color = OWNER_COLORS[ev.owner] ?? DEFAULT_COLOR;
         const y = ground(ev.x, ev.z);
@@ -671,27 +653,33 @@ export function createCombatView(terrain, capacity = 2048) {
           const muzzle = (!missile && muzzleOf(ev)) || { x: ev.x + dx * 0.4, y: y + ev.y, z: ev.z + dz * 0.4 };
           (missile ? missileLaunch : artilleryBlast)({ x: muzzle.x, y: muzzle.y, z: muzzle.z }, dx, dz, style.scale);
         } else if (ev.type === 'fire') {
-          const muzzle = muzzleOf(ev);
-          const at = muzzle ?? { x: ev.x, y: y + ev.y, z: ev.z };
-          const heavy = ev.source === 'acu';
-          const big = heavy ? 1.8 : 1;
-          fire.spawn({ x: at.x, y: at.y, z: at.z, color: tint.copy(color).lerp(WHITE, 0.5).clone(), from: 0.7 * big, to: 1.1 * big, life: 0.08 * big });
-          if (heavy || Math.random() < 0.5 * detail) smoke.spawn({ x: at.x, y: at.y, z: at.z, vy: 0.5, color: SMOKE_END, from: 0.25 * big, to: 0.7 * big, life: 0.8, alpha: 0.3 });
+          const shot = (shots.get(ev.sourceId) ?? -1) + 1;
+          shots.set(ev.sourceId, shot);
+          const bolt = ev.overcharge ? OVERCHARGE_BOLT : boltStyle(ev.source, ev.owner);
+          const salvo = salvoOf(ev.source);
+          for (let k = 0; k < salvo; k++) {
+            const muzzle = muzzleOf(ev, shot, (k + 0.5) / salvo - 0.5);
+            pos.set(ev.x, y + ev.y, ev.z);
+            if (muzzle) pos.copy(muzzle);
+            ahead.set(ev.tx - pos.x, 0, ev.tz - pos.z).normalize();
+            bolts.flash(pos, ahead, boltColor(ev.owner), bolt);
+            const glow = 0.35 + bolt.width * 4;
+            fire.spawn({ x: pos.x, y: pos.y, z: pos.z, color: boltColor(ev.owner), from: glow, to: glow * 1.5, life: 0.09, alpha: 0.7 });
+          }
+          if (bolt.kind === 'heavy') {
+            boltLight(pos.x, pos.z, ev.owner, 0.28, 3, 0.18);
+            for (let i = 0; i < amount(3); i++) {
+              const v = rand(0.4, 1.6);
+              smoke.spawn({ x: pos.x, y: pos.y, z: pos.z, vx: ahead.x * v, vy: 0.4, vz: ahead.z * v, drag: 2, color: SMOKE_END, from: 0.2, to: 0.65, life: rand(0.5, 0.9), alpha: 0.25 });
+            }
+          }
         } else if ((ev.type === 'hit' || ev.type === 'miss') && style) {
           if (style.kind === 'missile') explode(ev.x, ev.z, 0.75 * style.scale);
           else shellImpact(ev.x, ev.z, style.scale);
         } else if ((ev.type === 'hit' || ev.type === 'miss') && ev.overcharge) {
           explode(ev.x, ev.z, 1.2);
         } else if (ev.type === 'hit') {
-          // Gnistor i lagfärg där skottet träffar.
-          fire.spawn({ x: ev.x, y: y + ev.y, z: ev.z, color, from: 0.5, to: 1.2, life: 0.16 });
-          for (let i = 0; i < 4; i++) {
-            const a = Math.random() * Math.PI * 2;
-            fire.spawn({
-              x: ev.x, y: y + ev.y, z: ev.z, vx: Math.cos(a) * rand(2, 4), vy: rand(1, 3), vz: Math.sin(a) * rand(2, 4),
-              gravity: -10, color: SPARK, endColor: color, from: 0.16, to: 0.08, life: rand(0.2, 0.35),
-            });
-          }
+          boltImpact(ev.x, y + Math.min(ev.y, 0.8), ev.z, ev.owner, boltStyle(ev.source, ev.owner));
         } else if (ev.type === 'shieldHit') {
           // Skölden tar skottet: en blå blixt i bubblan.
           fire.spawn({ x: ev.x, y: y + ev.y, z: ev.z, color: SHIELD_FLASH, from: 0.8, to: 1.8, life: 0.2 });
@@ -708,7 +696,7 @@ export function createCombatView(terrain, capacity = 2048) {
     },
 
     update(world, alpha, frameSeconds) {
-      const counts = { orb: 0, beam: 0 };
+      bolts.begin();
       shells.begin();
       trailTimer += frameSeconds;
       const emitTrail = trailTimer >= 0.04;
@@ -717,7 +705,6 @@ export function createCombatView(terrain, capacity = 2048) {
         const x = p.prevX + (p.x - p.prevX) * alpha;
         const z = p.prevZ + (p.z - p.prevZ) * alpha;
         if (!isVisibleAt(world, x, z)) continue; // i dimman
-        q.setFromAxisAngle(up, Math.atan2(p.tx - p.prevX, p.tz - p.prevZ));
         // Absolut bana från simuleringen (rak eller båge), annars en fast höjd över marken.
         const y = p.y0 !== undefined ? projectileHeight(p, x, z) : ground(x, z) + p.y;
         const color = OWNER_COLORS[p.owner] ?? DEFAULT_COLOR;
@@ -741,31 +728,36 @@ export function createCombatView(terrain, capacity = 2048) {
           shells.add(p, shell, pos, ahead, color, detail);
           continue;
         }
-        const style = p.overcharge ? OVERCHARGE_STYLE : PROJECTILE_STYLES[p.source] ?? defaultStyle(p.owner);
-        pos.set(x, y, z);
-        // Overcharge: en stor, ljus kula med en svans av gnistor.
-        if (p.overcharge && emitTrail) fire.spawn({ x, y, z, color: tint.copy(color).lerp(WHITE, 0.4).clone(), from: 0.9, to: 0.3, life: 0.3 });
-        if (style.kind === 'orb' && counts.orb < capacity) {
-          const i = counts.orb++;
-          place(orbCore, i, style.scale, tint.copy(color).lerp(WHITE, p.overcharge ? 0.85 : 0.65));
-          place(orbHalo, i, style.scale, color);
-          place(orbTail, i, style.scale, color);
-        } else if (style.kind === 'beam' && counts.beam < capacity) {
-          const i = counts.beam++;
-          place(beamCore, i, style.scale, tint.copy(color).lerp(WHITE, 0.55));
-          place(beamHalo, i, style.scale, color);
+        const style = p.overcharge ? OVERCHARGE_BOLT : boltStyle(p.source, p.owner);
+        // Skottet ritas från pipans mynning till målet, inte från enhetens mitt.
+        let start = starts.get(p);
+        if (!start) {
+          start = muzzleOf(p, shots.get(p.sourceId) ?? 0, p.spread ?? 0) ?? new THREE.Vector3(p.sx, p.y0 ?? y, p.sz);
+          starts.set(p, start);
         }
-      }
-      for (const [mesh, n] of [[orbCore, counts.orb], [orbHalo, counts.orb], [orbTail, counts.orb],
-        [beamCore, counts.beam], [beamHalo, counts.beam]]) {
-        mesh.count = n;
-        mesh.visible = n > 0;
-        uploadFirst(mesh.instanceMatrix, n);
-        uploadFirst(mesh.instanceColor, n);
+        const total = Math.hypot(p.tx - p.sx, p.tz - p.sz) || 1;
+        const t = Math.min(1, Math.hypot(x - p.sx, z - p.sz) / total);
+        end.set(p.tx, p.y1 ?? y, p.tz);
+        ahead.copy(end).sub(start);
+        const flown = ahead.length() * t;
+        if (flown < 0.05) continue;
+        ahead.normalize();
+        pos.copy(start).lerp(end, t);
+        // Svansen når aldrig bakom mynningen.
+        bolts.add(pos, ahead, boltColor(p.owner), flown < style.length ? { ...style, length: flown } : style);
+        if (style.kind === 'heavy' && emitTrail) {
+          const s = style.width / 0.17;
+          fire.spawn({
+            x: pos.x - ahead.x * 0.5, y: pos.y, z: pos.z - ahead.z * 0.5, vx: rand(-0.6, 0.6), vy: rand(-0.3, 0.6), vz: rand(-0.6, 0.6),
+            color: WHITE, endColor: boltColor(p.owner), from: 0.16 * s, to: 0.05, life: rand(0.2, 0.4),
+          });
+          boltLight(pos.x, pos.z, p.owner, 0.22, 1.9 * s, 0.1);
+        }
       }
 
       fire.update(frameSeconds);
       shells.end();
+      bolts.end(frameSeconds);
       trail.update(frameSeconds);
       smoke.update(frameSeconds);
       scorches.update(frameSeconds);
