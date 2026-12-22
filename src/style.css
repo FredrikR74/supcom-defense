@@ -11,10 +11,32 @@ html, body {
   height: 100vh;
 }
 
+#gpu-warning {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: min(560px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 10px 14px;
+  font: 13px/1.45 system-ui, sans-serif;
+  color: #fde68a;
+  background: #1c1917f2;
+  border: 1px solid #facc15;
+  border-radius: 6px;
+}
+#gpu-warning[hidden] { display: none; }
+#gpu-warning button { padding: 5px 14px; font-weight: 700; color: #111827; background: #facc15; border: 0; border-radius: 4px; cursor: pointer; }
+
 #debug {
   position: fixed;
-  bottom: 8px;
+  top: 170px;
   right: 8px;
+  z-index: 15;
   padding: 4px 8px;
   font: 12px/1.4 monospace;
   color: #9fe870;

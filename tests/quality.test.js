@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { createQualityControl } from '../src/render/quality.js';
+import { createQualityControl, isSoftwareRenderer } from '../src/render/quality.js';
 import { createModel } from '../src/render/models.js';
 import structures from '../src/data/structures.js';
 
@@ -33,6 +33,14 @@ describe('grafiknivå', () => {
     const auto = createQualityControl('auto');
     for (let i = 0; i < 20; i++) auto.frame(1);
     expect(auto.level.name).toBe('medium');
+  });
+
+  it('känner igen rendering utan grafikkort och börjar då på lägsta nivån', () => {
+    expect(isSoftwareRenderer('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)')).toBe(true);
+    expect(isSoftwareRenderer('ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11)')).toBe(true);
+    expect(isSoftwareRenderer('ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)')).toBe(false);
+    expect(createQualityControl('auto', { software: true }).level.name).toBe('minimal');
+    expect(createQualityControl('high', { software: true }).level.name).toBe('high');
   });
 
   it('en byggnad ritas med en mesh per rörlig del', () => {

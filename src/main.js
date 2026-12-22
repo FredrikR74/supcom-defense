@@ -68,6 +68,10 @@ function startGame({ map, difficulty }) {
   const resources = createResourcePanel($('resources'));
   const hoverInfo = createHoverInfo($('hover'));
 
+  const gpuWarning = $('gpu-warning');
+  gpuWarning.hidden = !view.gpu.software;
+  gpuWarning.querySelector('button').addEventListener('click', () => { gpuWarning.hidden = true; });
+
   const selection = new Set();
   /** Delat UI-tillstånd. `placing`: { type } när spelaren placerar en byggnad. */
   const ui = { placing: null };
@@ -301,8 +305,10 @@ function startGame({ map, difficulty }) {
     if (!$('debug').hidden) {
       const cursor = ndc && view.pickAtNdc(ndc.x, ndc.y);
       debug.update(world, frameSeconds, [
+        `gfx ${view.quality.mode} (${view.quality.level}) ${canvas.width}x${canvas.height}`,
+        `gpu ${view.gpu.name.slice(0, 90)}`,
+        `calls ${view.stats().calls}  tris ${view.stats().triangles}`,
         ...profiler.report().map(([name, ms]) => `${name.padEnd(15)}${ms.toFixed(1)} ms`),
-        `gfx ${view.quality.mode} (${view.quality.level})`,
         `zoom ${view.rig.distance.toFixed(0)}${view.isStrategic() ? ' (strategic)' : ''}`,
         cursor
           ? `mouse ${cursor.x.toFixed(1)}, ${cursor.z.toFixed(1)}  h ${cursor.y.toFixed(2)}`

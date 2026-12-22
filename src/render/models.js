@@ -846,6 +846,7 @@ export function applySurfaceDetail(renderer) {
   for (const [material, textures] of [[COMBINED.uef, uef], [COMBINED.cybran, cybran], [MATERIALS.exhaustGlow], [MATERIALS.coilGlow]]) {
     material.envMap = environment;
     material.envMapIntensity = 0.7;
+    material.userData.envMap = environment;
     if (textures) {
       material.map = textures.map;
       material.bumpScale = 1.2;

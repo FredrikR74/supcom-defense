@@ -69,7 +69,12 @@ function combinedMaterial() {
         varying vec3 vGlow;
         varying vec2 vFinish;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFinish.x;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vFinish.y;')
+      .replace('#include <metalnessmap_fragment>', `
+        #ifdef USE_ENVMAP
+          float metalnessFactor = vFinish.y;
+        #else
+          float metalnessFactor = 0.0; // utan reflexer skulle metallen bli svart
+        #endif`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vGlow;');
   };
   material.customProgramCacheKey = () => 'combined';

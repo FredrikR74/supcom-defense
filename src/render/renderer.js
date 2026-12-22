@@ -12,7 +12,7 @@ import { PLAYER_ID } from '../sim/constants.js';
 import { createNoBuildZones } from './noBuildZones.js';
 import { createLighting } from './lighting.js';
 import { createFogOfWar } from './fogOfWar.js';
-import { createQualityControl } from './quality.js';
+import { createQualityControl, isSoftwareRenderer } from './quality.js';
 import { COMBINED } from './modelParts.js';
 import { isVisibleAt, isDetected } from '../sim/intel.js';
 import { raycastTerrain, isInsideMap, getHeight } from '../sim/terrain.js';
@@ -30,6 +30,10 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: qualityMode !== 'low', powerPreference: 'high-performance' });
   applySurfaceDetail(renderer);
+  const gl = renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const gpuName = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  const software = isSoftwareRenderer(gpuName);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b0f14);
@@ -78,12 +82,24 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
   }
   window.addEventListener('resize', resize);
 
-  const quality = createQualityControl(qualityMode);
+  const quality = createQualityControl(qualityMode, { software });
   let frameCount = 0;
   function applyQuality() {
-    const { pixelRatio, shadowSize, bump } = quality.level;
+    const { pixelRatio, shadowSize, bump, simple } = quality.level;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatio));
     if (shadowSize) lighting.setShadowSize(shadowSize);
+    for (const mesh of props.children) if (mesh.name === 'grass') mesh.visible = !simple;
+    const groundMaterial = ground.materials[0];
+    if ('SIMPLE_GROUND' in groundMaterial.defines !== simple) {
+      groundMaterial.defines = simple ? { SIMPLE_GROUND: '' } : {};
+      groundMaterial.needsUpdate = true;
+    }
+    for (const material of [COMBINED.uef, COMBINED.cybran]) {
+      const envMap = simple ? null : material.userData.envMap;
+      if (material.envMap === envMap) continue;
+      material.envMap = envMap;
+      material.needsUpdate = true;
+    }
     for (const material of [COMBINED.uef, COMBINED.cybran, ground.materials[0]]) {
       const map = bump ? material.userData.bump : null;
       if (material.bumpMap === map) continue;
@@ -235,6 +251,8 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
     trackFrame(seconds) {
       if (quality.frame(seconds)) applyQuality();
     },
+    /** Grafikkortets namn, och om bilden ritas av processorn i stället. */
+    gpu: { name: gpuName, software },
     get quality() { return { mode: quality.mode, level: quality.level.name }; },
     setQuality(mode) {
       quality.setMode(mode);

@@ -153,11 +153,19 @@ function patchTerrainShader(material, colors) {
       .replace('#include <color_fragment>', '')
       .replace('#include <map_fragment>', `
         float fine = texture2D(map, vMapUv).r / 0.68;
-        float mid = texture2D(map, vMapUv * 0.23 + 0.37).r / 0.68;
+        #ifdef SIMPLE_GROUND
+          float mid = 1.0;
+        #else
+          float mid = texture2D(map, vMapUv * 0.23 + 0.37).r / 0.68;
+        #endif
         float wide = texture2D(map, vMapUv * 0.047 + 0.71).r / 0.68;
         vec3 side = abs(vGroundNormal);
         float across = side.x > side.z ? vGround.z : vGround.x;
-        float cliff = texture2D(map, vec2(across * 0.09, vGround.y * 0.16)).r / 0.68;
+        #ifdef SIMPLE_GROUND
+          float cliff = 1.0;
+        #else
+          float cliff = texture2D(map, vec2(across * 0.09, vGround.y * 0.16)).r / 0.68;
+        #endif
         float ragged = (mid - 1.0) * 1.3 + (wide - 1.0) * 1.1;
         vec3 soil = vColor.rgb * fine * mix(1.0, mid, 0.7) * mix(1.0, wide, 0.9);
         float strata = 0.5 + 0.5 * sin(vGround.y * 1.15 + (wide - 1.0) * 16.0 + (mid - 1.0) * 5.0 + across * 0.11);
@@ -293,6 +301,7 @@ export function createTerrainMesh(terrain, renderer, { seed = 1, look = {}, wrec
     bumpScale: 1.4,
   });
   material.userData.bump = detail.bump;
+  material.defines = {};
   patchTerrainShader(material, palette);
   const corner = new THREE.Vector3();
   const edge = createMapEdge(terrain);
