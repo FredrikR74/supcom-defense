@@ -52,11 +52,9 @@ function stamp(grid, size, x, z, r) {
 
 const active = (e) => e.kind === 'unit' || (e.kind === 'structure' && e.built);
 
-/** Räknar om båda sidornas sikt och radar och sätter `intel`/`enemyIntel` på motståndarens entiteter. */
-export function intelSystem(world) {
-  const intel = world.intel;
-  if (!intel) return;
-  const { size, vision, radar, enemyVision, enemyRadar } = intel;
+/** Räknar om båda sidornas sikt och radar per ruta. */
+export function updateIntelGrids(world) {
+  const { size, vision, radar, enemyVision, enemyRadar } = world.intel;
   vision.fill(0);
   radar.fill(0);
   enemyVision.fill(0);
@@ -71,6 +69,13 @@ export function intelSystem(world) {
       stamp(player ? radar : enemyRadar, size, e.x, e.z, def.radarRadius);
     }
   }
+}
+
+/** Räknar om sikt och radar och sätter `intel`/`enemyIntel` på motståndarens entiteter. */
+export function intelSystem(world) {
+  const intel = world.intel;
+  if (!intel) return;
+  updateIntelGrids(world);
   const knownArmed = [];
   for (const e of world.entities) {
     if (e.owner === ENEMY_ID) {

@@ -23,6 +23,8 @@ import { createAcuButton } from './ui/acuButton.js';
 import { createMinimap } from './ui/minimap.js';
 import { createSound } from './ui/sound.js';
 import { showStartMenu } from './ui/startMenu.js';
+import { addSave, readSave } from './ui/saveStore.js';
+import { saveWorld, restoreWorld } from './sim/saveGame.js';
 import maps from './data/maps/index.js';
 import gameConfig from './data/gameConfig.js';
 import enhancements from './data/enhancements.js';
@@ -54,13 +56,23 @@ function ownCounts(world) {
   return { units, structures };
 }
 
-/** Startar ett spel på `map` med svårighetsgraden `difficulty` (0–100). */
-function startGame({ map, difficulty }) {
+/** Läser in ett sparat spel: { world, camera, groups }. */
+async function loadGame(id) {
+  const game = await readSave(id);
+  if (!game) throw new Error('The save no longer exists');
+  return { ...game, world: restoreWorld(game.world, maps) };
+}
+
+/** Startar spelet i `world`. `camera` och `groups` (kontrollgrupper) kommer från ett sparat spel. */
+function startGame({ world, camera = null, groups = [] }) {
   const canvas = $('game');
-  const world = createWorld({ seed: 1, map, config: { difficulty } });
   // Tillåt längre frames vid hög spelhastighet, annars hinner simuleringen inte med.
   const step = createFixedStep(TICK_SECONDS, { maxFrameSeconds: 1 });
   const view = createRenderer(canvas, world, { quality: loadQualityMode() });
+  if (camera) {
+    view.rig.distance = camera.distance;
+    view.centerOn(camera.x, camera.z);
+  }
   const cameraInput = createCameraInput(canvas, view.rig, view.pickGround);
   const debug = createDebugOverlay($('debug'));
   const profiler = createFrameProfiler();
@@ -126,7 +138,26 @@ function startGame({ map, difficulty }) {
 
   const threatPanel = createThreatPanel($('threat'), $('toast'), {
     onDifficulty: (value) => queueCommand(world, { type: 'setDifficulty', owner: PLAYER_ID, value }),
+    onSave: saveGame,
   });
+
+  /** Sparar spelet som det är just nu; det laddas från startmenyn. */
+  async function saveGame() {
+    const { state, elapsed, difficulty } = world.director;
+    if (state === 'defeat') return;
+    const { target, distance } = view.rig;
+    try {
+      await addSave({ mapId: world.map.id, savedAt: Date.now(), elapsed, difficulty }, {
+        world: saveWorld(world),
+        camera: { x: target.x, z: target.z, distance },
+        groups: controlGroups.entries(),
+      });
+      threatPanel.toast('Game saved');
+    } catch (error) {
+      console.error(error);
+      threatPanel.toast('Could not save the game');
+    }
+  }
 
   /** Kärnan föll: visa hur länge man höll ut och en knapp för att börja om. */
   function showGameOver(elapsed) {
@@ -171,9 +202,14 @@ function startGame({ map, difficulty }) {
     },
   });
 
-  const controlGroups = createControlGroups(world, selection);
+  const controlGroups = createControlGroups(world, selection, groups);
 
   window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyS' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault(); // webbläsarens "Spara sidan"
+      if (!e.repeat) saveGame();
+      return;
+    }
     if (e.target instanceof HTMLInputElement) return;
     // Kontrollgrupper: Ctrl+siffra sparar (Alt+siffra om webbläsaren tar Ctrl+siffra
     // till flikbyte), siffran väljer, Shift+siffra lägger till, dubbeltryck centrerar.
@@ -322,13 +358,15 @@ function startGame({ map, difficulty }) {
   requestAnimationFrame(frame);
 }
 
+const newGame = ({ map, difficulty }) => ({ world: createWorld({ seed: 1, map, config: { difficulty } }) });
+
 // Startmeny först; i dev kan `?quick` hoppa direkt in i första kartan.
 const params = new URLSearchParams(location.search);
 if (import.meta.env.DEV && params.has('quick')) {
-  startGame({ map: maps[0], difficulty: gameConfig.difficulty });
+  startGame(newGame({ map: maps[0], difficulty: gameConfig.difficulty }));
 } else {
-  showStartMenu($('menu'), maps, { difficulty: gameConfig.difficulty }).then((settings) => {
+  showStartMenu($('menu'), maps, { difficulty: gameConfig.difficulty, loadGame }).then((choice) => {
     sound.init(); // Start-klicket är en användarhandling, så ljud får spelas
-    startGame(settings);
+    startGame(choice.loaded ?? newGame(choice));
   });
 }
