@@ -860,11 +860,6 @@ export function applySurfaceDetail(renderer) {
   WRECK_MATERIAL.needsUpdate = true;
 }
 
-/** Trådmodell för byggnader under uppbyggnad (FA:s "wireframe" som fylls i). */
-export const BUILD_WIRE_MATERIAL = new THREE.MeshBasicMaterial({
-  color: 0x67e8f9, wireframe: true, transparent: true, opacity: 0.35, depthWrite: false,
-});
-
 /** Mörkt, matt material för vrak. */
 export const WRECK_MATERIAL = new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 1, metalness: 0.2 });
 

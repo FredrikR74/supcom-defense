@@ -305,7 +305,7 @@ export function fireProjectiles(world, e, weapon, target, aim, extra = {}) {
     });
   }
   emit(world, {
-    type: 'fire', owner: e.owner, source: e.type, x: e.x, z: e.z, y: weapon.muzzleHeight ?? 1,
+    type: 'fire', owner: e.owner, source: e.type, sourceId: e.id, x: e.x, z: e.z, y: weapon.muzzleHeight ?? 1,
     overcharge: Boolean(extra.overcharge),
   });
 }
@@ -495,6 +495,6 @@ export function deathSystem(world) {
     if (mass > 0) {
       addWreck(world, { type: e.type, x: e.x, z: e.z, heading: e.heading ?? 0, radius: e.radius, mass });
     }
-    emit(world, { type: 'death', owner: e.owner, kind: e.kind, x: e.x, z: e.z, size: e.radius });
+    emit(world, { type: 'death', owner: e.owner, kind: e.kind, unit: e.type, x: e.x, z: e.z, size: e.radius });
   }
 }

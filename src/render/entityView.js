@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { getHeight } from '../sim/terrain.js';
 import { createIcon, getIconTexture } from './icons.js';
 import { INTEL } from '../sim/intel.js';
-import { isIdleBuilder, isIdleFactory, getDef, weaponOf } from '../sim/entities.js';
-import { createModel, createGhost, WRECK_MATERIAL, BUILD_WIRE_MATERIAL, BUILD_EMITTERS, poseBiped, setMarshalGlow } from './models.js';
+import { createBuildReveal } from './buildReveal.js';
+import { getEntity, isIdleBuilder, isIdleFactory, getDef, weaponOf } from '../sim/entities.js';
+import { createModel, createGhost, WRECK_MATERIAL, BUILD_EMITTERS, poseBiped, setMarshalGlow } from './models.js';
 import { MARSHAL_MUZZLE } from './marshal.js';
 import { createInstancedBatch } from './instancedUnits.js';
 import { uploadFirst } from './uploadRange.js';
@@ -23,6 +24,8 @@ const ringMaterial = new THREE.MeshBasicMaterial({
   polygonOffsetFactor: -4,
   polygonOffsetUnits: -4,
 });
+/** Hur långt tornet rycker bakåt vid skott, som andel av eldrörets längd. */
+const RECOIL = 0.14;
 /** Ringens lyft över marken. */
 const RING_LIFT = 0.06;
 
@@ -165,6 +168,9 @@ export function createEntityView(terrain) {
   /** Strategisk vy och ikonernas opacitet just nu (se setStrategic). */
   let strategicMode = false;
   let iconOpacity = 0;
+  /** Var byggstrålarna träffar just nu, och byggnader som blev klara i den här bildrutan (för gnistor). */
+  const buildContacts = [];
+  const finished = [];
   /** Entitets-id -> sköldbubbla. */
   const bubbles = new Map();
   /** Vrak ritas instansierat i mörkt material, en batch per typ (utan ikoner). */
@@ -360,16 +366,15 @@ export function createEntityView(terrain) {
     icons.add(icon);
     overlay.add(ring);
     const top = new THREE.Box3().setFromObject(mesh).max.y;
-    // Ofärdiga byggnader: en trådmodell i full storlek som den växande modellen fyller i.
-    let wire = null;
+    // Ofärdiga byggnader växer fram ur ett glödande nät (se buildReveal.js).
+    let reveal = null;
     if (entity.kind === 'structure' && !entity.built) {
-      wire = createModel(entity.type);
-      wire.traverse((o) => { if (!o.isMesh) return;
-        o.material = BUILD_WIRE_MATERIAL;
-        o.castShadow = false;
-      });
-      overlay.add(wire);
+      reveal = createBuildReveal(entity.type, mesh, top, entity.radius);
+      overlay.add(reveal.net);
     }
+    // Tornet rekylerar när det skjuter; mynningen är dess främsta punkt.
+    const turret = mesh.getObjectByName('turret');
+    const reach = turret ? new THREE.Box3().setFromObject(turret).max.z : 0;
     // Markering för sysslolösa byggare (syns även utzoomat).
     const idleIcon = createIcon('idle');
     idleIcon.scale.multiplyScalar(0.7);
@@ -377,7 +382,7 @@ export function createEntityView(terrain) {
     overlay.add(idleIcon);
     const parts = mesh.userData.movable;
     const walk = parts?.legL ? { parts, phase: 0, amp: 0, recoil: 0, stride: entity.type === 'acu' ? 3.1 : 4.2, x: null, z: null } : null;
-    views.set(entity.id, { type: entity.type, mesh, icon, ring, top, idleIcon, wire, walk, turret: mesh.getObjectByName('turret') });
+    views.set(entity.id, { type: entity.type, mesh, icon, ring, top, idleIcon, reveal, walk, turret, turretRest: turret?.position.clone(), reach, recoil: 0 });
   }
 
   function removeView(id) {
@@ -386,7 +391,10 @@ export function createEntityView(terrain) {
     icons.remove(v.icon);
     overlay.remove(v.ring);
     overlay.remove(v.idleIcon);
-    if (v.wire) overlay.remove(v.wire);
+    if (v.reveal) {
+      overlay.remove(v.reveal.net);
+      v.reveal.dispose();
+    }
     views.delete(id);
   }
 
@@ -477,6 +485,7 @@ export function createEntityView(terrain) {
   const emitter = new THREE.Vector3();
   function updateBeams(world, frameSeconds) {
     beams.begin();
+    buildContacts.length = 0;
     nanoTime += frameSeconds;
     let p = 0;
     for (const e of world.entities) {
@@ -486,10 +495,24 @@ export function createEntityView(terrain) {
       if (!v || !to) continue;
       emitter.fromArray(BUILD_EMITTERS[e.type] ?? [0, v.top * 0.8, 0]).applyEuler(v.mesh.rotation).add(v.mesh.position);
       const { x: x0, y: y0, z: z0 } = emitter;
-      const x1 = to.x;
-      const y1 = to.y + to.top * 0.5;
-      const z1 = to.z;
-      beams.add(x0, y0, z0, x1, y1, z1);
+      let x1 = to.x;
+      let y1 = to.y + to.top * 0.5;
+      let z1 = to.z;
+      const reveal = views.get(e.buildJob.targetId)?.reveal;
+      if (reveal) {
+        // Två strålar sveper över byggnaden där den just växer fram.
+        const r = (getEntity(world, e.buildJob.targetId)?.radius ?? 1) * 0.75;
+        y1 = to.y + reveal.height;
+        for (let k = 1; k >= 0; k--) {
+          const a = nanoTime * 2.6 + e.id * 1.7 + k * 2.4;
+          x1 = to.x + Math.sin(a) * r;
+          z1 = to.z + Math.cos(a * 0.73) * r;
+          beams.add(x0, y0, z0, x1, y1, z1);
+          buildContacts.push({ x: x1, y: y1, z: z1 });
+        }
+      } else {
+        beams.add(x0, y0, z0, x1, y1, z1);
+      }
       // Återvinning strömmar åt andra hållet: från vraket till byggaren.
       const reverse = e.buildJob.kind === 'reclaim';
       for (let k = 0; k < NANO_PER_BEAM && p < nanoPositions.length / 3; k++, p++) {
@@ -532,6 +555,7 @@ export function createEntityView(terrain) {
 
     sync(world, alpha, selection, owner, frameSeconds = 0) {
       const alive = new Set();
+      finished.length = 0;
       for (const b of batches.values()) b.begin();
       for (const b of ownBatches.values()) b.begin();
       for (const b of wreckBatches.values()) b.begin();
@@ -539,7 +563,7 @@ export function createEntityView(terrain) {
       blipCount = 0;
       shieldTime += frameSeconds;
       let shieldCount = 0;
-      const fired = new Set(world.events.filter((ev) => ev.type === 'fire' && ev.source === 'acu').map((ev) => ev.owner));
+      const fired = new Set(world.events.filter((ev) => ev.type === 'fire').map((ev) => ev.sourceId));
       for (const e of world.entities) {
         if (e.kind === 'wreck') {
           const b = wreckBatchFor(e.type);
@@ -591,7 +615,7 @@ export function createEntityView(terrain) {
         v.mesh.position.set(x, y, z);
         if (e.heading !== undefined) v.mesh.rotation.y = e.heading;
         if (v.walk) {
-          if (e.type === 'acu' && fired.has(e.owner)) v.walk.recoil = 1;
+          if (e.type === 'acu' && fired.has(e.id)) v.walk.recoil = 1;
           animateWalk(v.walk, x, z, frameSeconds);
         }
         if (e.type === 'acu') {
@@ -602,17 +626,24 @@ export function createEntityView(terrain) {
         }
         updateBubble(e, x, y, z);
         // Tornets vinkel är i världen; på en enhet är tornet ett barn till den roterade kroppen.
-        if (v.wire) {
-          v.wire.visible = !e.built;
-          v.wire.position.copy(v.mesh.position);
+        if (v.reveal) {
+          v.reveal.update(e.progress ?? 0);
           if (e.built) {
-            overlay.remove(v.wire);
-            v.wire = null;
+            overlay.remove(v.reveal.net);
+            v.reveal.dispose();
+            v.reveal = null;
+            finished.push({ x, y, z, radius: e.radius, top: v.top });
           }
         }
-        if (v.turret) v.turret.rotation.y = (e.turretHeading ?? e.heading ?? 0) - (e.kind === 'unit' ? e.heading ?? 0 : 0);
-        // Ofärdiga byggnader växer upp ur marken.
-        if (e.kind === 'structure') v.mesh.scale.y = e.built ? 1 : 0.1 + 0.9 * e.progress;
+        if (v.turret) {
+          const angle = (e.turretHeading ?? e.heading ?? 0) - (e.kind === 'unit' ? e.heading ?? 0 : 0);
+          v.turret.rotation.y = angle;
+          v.recoil = fired.has(e.id) ? 1 : Math.max(0, v.recoil - frameSeconds * 5);
+          const back = v.recoil * RECOIL * v.reach;
+          v.turret.position.copy(v.turretRest);
+          v.turret.position.x -= Math.sin(angle) * back;
+          v.turret.position.z -= Math.cos(angle) * back;
+        }
         if (e.kind === 'unit') ownBatchFor(e.type).add(e.id, x, y, z, v.mesh.rotation.y, null, v.mesh);
         v.icon.position.set(x, y + 1, z);
         v.ring.visible = selection.has(e.id);
@@ -720,14 +751,18 @@ export function createEntityView(terrain) {
       return obj?.userData.entityId ?? null;
     },
 
-    /** Kanonmynningen för ett 'fire'-event från commandern (världspunkt), annars null. */
+    buildContacts,
+    finished,
+
+    /** Eldrörets mynning för ett 'fire'-event från en egen enhet eller byggnad (världspunkt), annars null. */
     muzzleOf(ev) {
-      if (ev.source !== 'acu') return null;
-      for (const v of views.values()) {
-        if (v.type !== 'acu' || Math.hypot(v.mesh.position.x - ev.x, v.mesh.position.z - ev.z) > 2) continue;
-        return new THREE.Vector3(...MARSHAL_MUZZLE).applyEuler(v.mesh.rotation).add(v.mesh.position);
-      }
-      return null;
+      const v = views.get(ev.sourceId);
+      if (!v) return null;
+      if (v.type === 'acu') return new THREE.Vector3(...MARSHAL_MUZZLE).applyEuler(v.mesh.rotation).add(v.mesh.position);
+      if (!v.turret) return null;
+      const angle = v.mesh.rotation.y + v.turret.rotation.y;
+      const { x, y, z } = v.mesh.position;
+      return new THREE.Vector3(x + Math.sin(angle) * v.reach, y + ev.y, z + Math.cos(angle) * v.reach);
     },
 
     /** Världspunkt för entitetens mitt (där den renderas just nu). */

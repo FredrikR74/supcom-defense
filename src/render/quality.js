@@ -3,13 +3,13 @@
  * pixeltäthet, `shadowSize` skuggkartans sida (0 = inga skuggor),
  * `shadowInterval` hur många bildrutor varje skuggkarta används, och `bump`
  * om ytorna får relief per pixel. `simple` ger enklare ljus och marktextur
- * och tar bort gräset.
+ * och tar bort gräset. `effects` är andelen partiklar i explosioner och rök.
  */
 export const QUALITY_LEVELS = [
-  { name: 'high', pixelRatio: 2, shadowSize: 2048, shadowInterval: 1, bump: true, simple: false },
-  { name: 'medium', pixelRatio: 1.25, shadowSize: 1024, shadowInterval: 2, bump: false, simple: false },
-  { name: 'low', pixelRatio: 1, shadowSize: 0, shadowInterval: 1, bump: false, simple: true },
-  { name: 'minimal', pixelRatio: 0.6, shadowSize: 0, shadowInterval: 1, bump: false, simple: true },
+  { name: 'high', pixelRatio: 2, shadowSize: 2048, shadowInterval: 1, bump: true, simple: false, effects: 1 },
+  { name: 'medium', pixelRatio: 1.25, shadowSize: 1024, shadowInterval: 2, bump: false, simple: false, effects: 0.65 },
+  { name: 'low', pixelRatio: 1, shadowSize: 0, shadowInterval: 1, bump: false, simple: true, effects: 0.4 },
+  { name: 'minimal', pixelRatio: 0.6, shadowSize: 0, shadowInterval: 1, bump: false, simple: true, effects: 0.25 },
 ];
 
 /** Valen i menyn. 'auto' anpassar nivån efter hur fort bilden ritas. */

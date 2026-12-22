@@ -85,7 +85,8 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
   const quality = createQualityControl(qualityMode, { software });
   let frameCount = 0;
   function applyQuality() {
-    const { pixelRatio, shadowSize, bump, simple } = quality.level;
+    const { pixelRatio, shadowSize, bump, simple, effects } = quality.level;
+    combat.setDetail(effects);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatio));
     if (shadowSize) lighting.setShadowSize(shadowSize);
     for (const mesh of props.children) if (mesh.name === 'grass') mesh.visible = !simple;
@@ -116,6 +117,9 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
     const p = raycastTerrain(terrain, ray.origin, ray.direction);
     return p && isInsideMap(terrain, p.x, p.z) ? p : null;
   };
+
+  /** Den som valt mindre rörelse i systemet slipper kameraskakningen. */
+  const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const raycaster = new THREE.Raycaster();
   const ndcVec = new THREE.Vector2();
@@ -241,11 +245,24 @@ export function createRenderer(canvas, world, { quality: qualityMode = 'auto' } 
         // Skott, träffar och explosioner i dimman syns inte (som i FA).
         combat.handleEvents(world.events.filter((ev) => ev.x === undefined || isVisibleAt(world, ev.x, ev.z)), entities.muzzleOf);
         world.events.length = 0;
+        combat.buildEffects(entities.buildContacts, entities.finished, frameSeconds);
         combat.update(world, alpha, frameSeconds);
       });
       healthBars.group.visible = !strategic;
       if (!strategic) measure('render: health bars', () => healthBars.update(world, camera, (e) => entities.labelAnchor(e)));
+      // Kameran skakar när commandern sprängs, mindre på avstånd. Läget återställs
+      // direkt, så att klick och panorering inte påverkas.
+      const { strength, x: shakeX, z: shakeZ } = combat.shake;
+      const near = 1 - Math.hypot(shakeX - rig.target.x, shakeZ - rig.target.z) / 90;
+      const jolt = strength > 0 && near > 0 && !calmMotion.matches ? strength ** 2 * near * rig.distance * 0.012 : 0;
+      if (jolt > 0) {
+        const t = performance.now() / 1000;
+        camera.position.x += Math.sin(t * 47) * jolt;
+        camera.position.y += Math.sin(t * 61 + 1) * jolt;
+        camera.updateMatrixWorld();
+      }
       measure('render: gpu', () => renderer.render(scene, camera));
+      if (jolt > 0) rig.apply();
     },
     /** Anropas med verklig tid per bildruta, så att autoläget kan anpassa grafiken. */
     trackFrame(seconds) {
