@@ -301,12 +301,14 @@ export function fireProjectiles(world, e, weapon, target, aim, extra = {}) {
       speed: weapon.projectileSpeed,
       damage: weapon.damage,
       damageRadius: weapon.damageRadius ?? 0,
+      /** Läge i salvan, från -0,5 till 0,5 (0 för enstaka skott), så att den ritas utspridd. */
+      spread: (k + 0.5) / (weapon.projectiles ?? 1) - 0.5,
       ...extra,
     });
   }
   emit(world, {
     type: 'fire', owner: e.owner, source: e.type, sourceId: e.id, x: e.x, z: e.z, y: weapon.muzzleHeight ?? 1,
-    overcharge: Boolean(extra.overcharge),
+    tx: aim.x, tz: aim.z, overcharge: Boolean(extra.overcharge),
   });
 }
 
@@ -383,7 +385,7 @@ export function projectileSystem(world) {
       if (shooter) shooter.kills = (shooter.kills ?? 0) + 1;
     }
     emit(world, {
-      type: hit ? 'hit' : 'miss', owner: p.owner, x: p.x, z: p.z, y: p.y, ballistic: p.ballistic, overcharge: Boolean(p.overcharge),
+      type: hit ? 'hit' : 'miss', owner: p.owner, source: p.source, x: p.x, z: p.z, y: p.y, ballistic: p.ballistic, overcharge: Boolean(p.overcharge),
     });
   }
   world.projectiles = remaining;

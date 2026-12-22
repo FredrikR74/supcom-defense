@@ -1,5 +1,6 @@
 import { BURN_SECONDS } from '../ui/ambience.js';
 import * as THREE from 'three';
+import { createShells, shellStyle } from './shells.js';
 import { uploadFirst } from './uploadRange.js';
 import { getHeight } from '../sim/terrain.js';
 import { isVisibleAt } from '../sim/intel.js';
@@ -336,7 +337,7 @@ function createDebris(capacity, ground) {
 /**
  * Projektiler och effekter från simuleringens händelser:
  * - UEF:s plasma: glödande klot med kort svans; Cybrans lasrar: tunna strålar;
- *   artillerigranater: glödande klot i en båge med rökspår
+ *   artillerigranater och missiler: se shells.js
  * - mynningsblixtar, gnistor vid träff
  * - explosioner i lager: blixt, eldklot som stiger och mörknar, gnistor som
  *   faller, en tryckvåg längs marken, rök som stiger, och ett brännmärke som
@@ -363,15 +364,16 @@ export function createCombatView(terrain, capacity = 2048) {
   const orbTail = instanced(new THREE.ConeGeometry(0.075, 1.7, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.85), additive(0.35), capacity);
   const beamCore = instanced(new THREE.BoxGeometry(0.035, 0.035, 1.7), new THREE.MeshBasicMaterial({ toneMapped: false }), capacity);
   const beamHalo = instanced(new THREE.BoxGeometry(0.13, 0.13, 1.9), additive(0.35), capacity);
-  // Artillerigranater
-  const shells = instanced(new THREE.IcosahedronGeometry(0.16, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), 256);
-  const shellCore = new THREE.Color();
   let trailTimer = 0;
 
   // Glöden testas inte mot djupet: stora eldklot nära marken skulle annars
   // klippas av med en rak kant där de skär genom marken.
   const fire = createParticles(glowTexture(), 6000, THREE.AdditiveBlending, { depthTest: false });
   const smoke = createParticles(smokeTexture(), 3000, THREE.NormalBlending);
+  /** Rökstrimmor efter granater och missiler. */
+  const trail = createParticles(smokeTexture(), 5000, THREE.NormalBlending);
+  const shells = createShells({ trail, fire });
+  group.add(shells.group);
   const scorches = createGroundMarks(scorchTexture(), 200, true);
   const shockwaves = createGroundMarks(ringTexture(), 64, false);
   // Lågor och gnistor vid byggen döljs däremot av det som står framför.
@@ -379,7 +381,7 @@ export function createCombatView(terrain, capacity = 2048) {
   /** Ljusskenet från explosioner på marken. */
   const groundGlow = createGroundMarks(glowTexture(), 64, false);
   const debris = createDebris(300, (x, z) => getHeight(terrain, x, z));
-  group.add(scorches.mesh, groundGlow.mesh, shockwaves.mesh, debris.mesh, smoke.points, flames.points, fire.points);
+  group.add(scorches.mesh, groundGlow.mesh, shockwaves.mesh, debris.mesh, trail.points, smoke.points, flames.points, fire.points);
 
   /** Lysande kupol som växer när commandern (eller kärnan) förstörs. */
   const dome = new THREE.Mesh(
@@ -418,6 +420,9 @@ export function createCombatView(terrain, capacity = 2048) {
   const SCORCH = new THREE.Color(0.85, 0, 0);
   const SHOCK = C(0xffb46a);
   const GROUND_LIGHT = C(0xff8a30);
+  const MUZZLE_SMOKE = C(0xa39d94);
+  const LAUNCH_SMOKE = C(0xc4c4c2);
+  const DIRT = C(0x3d3226);
   const BUILD_SPARK = C(0xb8f6ff);
   const BUILD_SPARK_END = C(0x1c9fd0);
   const BLAST_LIGHT = C(0xffe2b0);
@@ -466,6 +471,69 @@ export function createCombatView(terrain, capacity = 2048) {
     groundGlow.spawn({ x, y: y + 0.05, z, color: GROUND_LIGHT, from: 6 * s, to: 5 * s, life: dusty ? 0.25 : 0.55 });
     if (!dusty) debris.spawn(x, y + 0.4 * s, z, s, amount(3 + s * 5));
     scorches.spawn({ x, y: y + 0.03, z, color: SCORCH, from: 1.4 * s, to: 1.6 * s, life: long ? 14 : 8, hold: 0.6 });
+  }
+
+  /** Artilleriskott: en lång eldtunga i skottriktningen och ett moln framför mynningen. */
+  function artilleryBlast(at, dx, dz, s) {
+    // Eldröret pekar snett uppåt.
+    const [ux, uy, uz] = [dx * 0.75, 0.66, dz * 0.75];
+    fire.spawn({ ...at, color: FLASH, from: 1.1 * s, to: 1.9 * s, life: 0.09 });
+    for (let i = 0; i < 5; i++) {
+      const d = i * 0.24 * s;
+      fire.spawn({
+        x: at.x + ux * d, y: at.y + uy * d, z: at.z + uz * d, vx: ux * 3, vy: uy * 3, vz: uz * 3,
+        color: FIRE_HOT, endColor: FIRE_COOL, from: (0.62 - i * 0.09) * s, to: (0.9 - i * 0.12) * s, life: 0.13 + i * 0.015,
+      });
+    }
+    for (let i = 0; i < amount(9); i++) {
+      const speed = rand(0.6, 3.2) * s;
+      smoke.spawn({
+        ...at, vx: ux * speed + rand(-0.4, 0.4), vy: uy * speed * 0.7 + 0.2, vz: uz * speed + rand(-0.4, 0.4), drag: 2.6,
+        color: MUZZLE_SMOKE, endColor: SMOKE_END, from: 0.3 * s, to: rand(0.8, 1.3) * s, life: rand(0.8, 1.5), alpha: 0.42, delay: 0.03,
+      });
+    }
+  }
+
+  /** Missilstart: eld och rök slår ut bakåt och längs marken medan missilen lämnar rampen. */
+  function missileLaunch(at, dx, dz, s) {
+    fire.spawn({ ...at, color: FLASH, endColor: FIRE_HOT, from: 0.9 * s, to: 1.5 * s, life: 0.16 });
+    for (let i = 0; i < amount(14); i++) {
+      const out = rand(0.8, 3.4) * s;
+      const side = rand(-1.1, 1.1) * s;
+      smoke.spawn({
+        x: at.x - dx * 0.3, y: at.y, z: at.z - dz * 0.3, vx: -dx * out + dz * side, vy: rand(-0.4, 0.5), vz: -dz * out - dx * side, drag: 2.2,
+        color: LAUNCH_SMOKE, endColor: SMOKE_END, from: 0.35 * s, to: rand(1, 1.7) * s, life: rand(1.1, 2.1), alpha: 0.45, delay: rand(0, 0.12),
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      fire.spawn({
+        ...at, vx: -dx * rand(1, 4), vz: -dz * rand(1, 4), color: FIRE_HOT, endColor: FIRE_COOL,
+        from: 0.5 * s, to: 0.8 * s, life: rand(0.15, 0.28), alpha: 0.8,
+      });
+    }
+  }
+
+  /** Granatens nedslag: jord som kastas rakt upp och faller tillbaka, och damm längs marken. */
+  function shellImpact(x, z, s) {
+    const y = ground(x, z);
+    explode(x, z, 0.55 * s, { dusty: true });
+    for (let i = 0; i < amount(16); i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = rand(0.2, 1.5) * s;
+      smoke.spawn({
+        x, y: y + 0.15, z, vx: Math.cos(a) * out, vy: rand(3.5, 7.5) * Math.sqrt(s), vz: Math.sin(a) * out, gravity: -11,
+        color: DIRT, endColor: DUST, from: 0.28 * s, to: rand(0.5, 0.9) * s, life: rand(0.7, 1.15), alpha: 0.85,
+      });
+    }
+    for (let i = 0; i < amount(9); i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = rand(2.5, 4) * s;
+      smoke.spawn({
+        x, y: y + 0.2, z, vx: Math.cos(a) * out, vz: Math.sin(a) * out, drag: 3,
+        color: DUST, endColor: DUST_END, from: 0.4 * s, to: rand(1, 1.5) * s, life: rand(0.9, 1.5), alpha: 0.35,
+      });
+    }
+    debris.spawn(x, y + 0.3, z, 0.6 * s, amount(4));
   }
 
   /** Commanderns (och kärnans) undergång: ljussken, kupol, dubbla tryckvågor, rökpelare och en bränd krater. */
@@ -546,6 +614,7 @@ export function createCombatView(terrain, capacity = 2048) {
     firstUpdate = false;
   }
 
+  const ahead = new THREE.Vector3();
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -593,15 +662,24 @@ export function createCombatView(terrain, capacity = 2048) {
       for (const ev of events) {
         const color = OWNER_COLORS[ev.owner] ?? DEFAULT_COLOR;
         const y = ground(ev.x, ev.z);
-        if (ev.type === 'fire') {
+        const style = shellStyle(ev.source, ev.ballistic);
+        if (ev.type === 'fire' && style) {
+          const d = Math.hypot(ev.tx - ev.x, ev.tz - ev.z) || 1;
+          const dx = (ev.tx - ev.x) / d;
+          const dz = (ev.tz - ev.z) / d;
+          const missile = style.kind === 'missile';
+          const muzzle = (!missile && muzzleOf(ev)) || { x: ev.x + dx * 0.4, y: y + ev.y, z: ev.z + dz * 0.4 };
+          (missile ? missileLaunch : artilleryBlast)({ x: muzzle.x, y: muzzle.y, z: muzzle.z }, dx, dz, style.scale);
+        } else if (ev.type === 'fire') {
           const muzzle = muzzleOf(ev);
           const at = muzzle ?? { x: ev.x, y: y + ev.y, z: ev.z };
-          const heavy = ev.source === 'acu' || ev.source === 'artilleryT2';
+          const heavy = ev.source === 'acu';
           const big = heavy ? 1.8 : 1;
           fire.spawn({ x: at.x, y: at.y, z: at.z, color: tint.copy(color).lerp(WHITE, 0.5).clone(), from: 0.7 * big, to: 1.1 * big, life: 0.08 * big });
           if (heavy || Math.random() < 0.5 * detail) smoke.spawn({ x: at.x, y: at.y, z: at.z, vy: 0.5, color: SMOKE_END, from: 0.25 * big, to: 0.7 * big, life: 0.8, alpha: 0.3 });
-        } else if ((ev.type === 'hit' || ev.type === 'miss') && ev.ballistic) {
-          explode(ev.x, ev.z, 0.55, { dusty: true });
+        } else if ((ev.type === 'hit' || ev.type === 'miss') && style) {
+          if (style.kind === 'missile') explode(ev.x, ev.z, 0.75 * style.scale);
+          else shellImpact(ev.x, ev.z, style.scale);
         } else if ((ev.type === 'hit' || ev.type === 'miss') && ev.overcharge) {
           explode(ev.x, ev.z, 1.2);
         } else if (ev.type === 'hit') {
@@ -630,7 +708,8 @@ export function createCombatView(terrain, capacity = 2048) {
     },
 
     update(world, alpha, frameSeconds) {
-      const counts = { orb: 0, beam: 0, shell: 0 };
+      const counts = { orb: 0, beam: 0 };
+      shells.begin();
       trailTimer += frameSeconds;
       const emitTrail = trailTimer >= 0.04;
       if (emitTrail) trailTimer = 0;
@@ -640,23 +719,26 @@ export function createCombatView(terrain, capacity = 2048) {
         if (!isVisibleAt(world, x, z)) continue; // i dimman
         q.setFromAxisAngle(up, Math.atan2(p.tx - p.prevX, p.tz - p.prevZ));
         // Absolut bana från simuleringen (rak eller båge), annars en fast höjd över marken.
-        let y = p.y0 !== undefined ? projectileHeight(p, x, z) : ground(x, z) + p.y;
+        const y = p.y0 !== undefined ? projectileHeight(p, x, z) : ground(x, z) + p.y;
         const color = OWNER_COLORS[p.owner] ?? DEFAULT_COLOR;
-        if (p.ballistic) {
-          // Artillerigranater och missiler flyger i en båge: högst mitt på vägen.
-          if (p.y0 === undefined) {
-            const total = Math.hypot(p.tx - p.sx, p.tz - p.sz) || 1;
-            const t = Math.min(1, Math.hypot(x - p.sx, z - p.sz) / total);
-            y += 4 * (total * 0.35) * t * (1 - t);
-          }
-          if (counts.shell < 256) {
-            pos.set(x, y, z);
-            place(shells, counts.shell++, 1, shellCore.copy(color).lerp(WHITE, 0.35));
-          }
-          if (emitTrail) {
-            fire.spawn({ x, y, z, color, from: 0.7, to: 0.3, life: 0.25 });
-            smoke.spawn({ x, y, z, vy: 0.3, color: SMOKE_END, from: 0.3, to: 0.9, life: 0.7, alpha: 0.5 });
-          }
+        const shell = p.overcharge ? null : shellStyle(p.source, p.ballistic);
+        if (shell) {
+          const total = Math.hypot(p.tx - p.sx, p.tz - p.sz) || 1;
+          const flown = Math.hypot(x - p.sx, z - p.sz);
+          // Syns först när den har lämnat röret eller rampen.
+          if (flown < 0.5 * shell.scale) continue;
+          const [ux, uz] = [(p.tx - p.sx) / total, (p.tz - p.sz) / total];
+          /** Punkten efter sträckan `s`; en salva sprids i sidled mitt på vägen och samlas vid målet. */
+          const along = (s, out) => {
+            const px = p.sx + ux * s;
+            const pz = p.sz + uz * s;
+            const t = Math.min(1, s / total);
+            const side = (p.spread ?? 0) * (0.5 + Math.min(2, total * 0.12) * Math.sin(Math.PI * t)) * (1 - t * t);
+            return out.set(px + uz * side, p.y0 !== undefined ? projectileHeight(p, px, pz) : y, pz - ux * side);
+          };
+          along(flown, pos);
+          along(flown + 0.15, ahead).sub(pos).normalize();
+          shells.add(p, shell, pos, ahead, color, detail);
           continue;
         }
         const style = p.overcharge ? OVERCHARGE_STYLE : PROJECTILE_STYLES[p.source] ?? defaultStyle(p.owner);
@@ -675,7 +757,7 @@ export function createCombatView(terrain, capacity = 2048) {
         }
       }
       for (const [mesh, n] of [[orbCore, counts.orb], [orbHalo, counts.orb], [orbTail, counts.orb],
-        [beamCore, counts.beam], [beamHalo, counts.beam], [shells, counts.shell]]) {
+        [beamCore, counts.beam], [beamHalo, counts.beam]]) {
         mesh.count = n;
         mesh.visible = n > 0;
         uploadFirst(mesh.instanceMatrix, n);
@@ -683,6 +765,8 @@ export function createCombatView(terrain, capacity = 2048) {
       }
 
       fire.update(frameSeconds);
+      shells.end();
+      trail.update(frameSeconds);
       smoke.update(frameSeconds);
       scorches.update(frameSeconds);
       shockwaves.update(frameSeconds);
